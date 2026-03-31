@@ -95,15 +95,12 @@ function parseUrl(url: string): { pathname: string; params: Record<string, strin
   return { pathname, params };
 }
 
-function extractBearerToken(req: http.IncomingMessage, params: Record<string, string>, authToken?: string): boolean {
+function extractBearerToken(req: http.IncomingMessage, _params: Record<string, string>, authToken?: string): boolean {
   if (!authToken) return true;
   const header = req.headers["authorization"];
   if (typeof header === "string" && header.toLowerCase().startsWith("bearer ")) {
     const provided = header.slice(7).trim();
     if (provided === authToken) return true;
-  }
-  if (params?.token === authToken) {
-    return true;
   }
   return false;
 }
@@ -129,9 +126,20 @@ function matchRoute(pathname: string, pattern: string): Record<string, string> |
 }
 
 function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve) => {
+  const MAX_BODY_SIZE = 10 * 1024 * 1024;
+  return new Promise((resolve, reject) => {
     let data = "";
-    req.on("data", (chunk: Buffer) => { data += chunk.toString(); });
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_BODY_SIZE) {
+        req.destroy();
+        reject(new Error("Request body too large"));
+        return;
+      }
+      data += chunk.toString();
+    });
+    req.on("error", () => resolve({}));
     req.on("end", () => {
       try { resolve(JSON.parse(data)); } catch { resolve({}); }
     });
@@ -262,9 +270,10 @@ function getSecurity(): Record<string, unknown> {
 
 function getSecurityFindingPreview(filePath: string, lineNum: number): Record<string, unknown> | null {
   try {
-    const fullPath = path.join(PROJECTS_DIR, filePath);
-    const target = fs.existsSync(fullPath) ? fullPath : filePath;
-    if (!fs.existsSync(target)) return null;
+    const fullPath = path.resolve(PROJECTS_DIR, filePath);
+    if (!fullPath.startsWith(PROJECTS_DIR + path.sep) && fullPath !== PROJECTS_DIR) return null;
+    const target = fs.existsSync(fullPath) ? fullPath : null;
+    if (!target) return null;
     const content = fs.readFileSync(target, "utf-8");
     const lines = content.split("\n");
     if (lineNum < 1 || lineNum > lines.length) return null;
@@ -1252,7 +1261,7 @@ const getRoutes: Record<string, RouteHandler> = {
   "/api/pii": (params) => {
     const limit = parseInt(params?.limit as string) || 50;
     const offset = parseInt(params?.offset as string) || 0;
-    const result = scanForPII(undefined, { includeFullValues: true });
+    const result = scanForPII(undefined, { includeFullValues: false });
     const paginatedFindings = result.findings.slice(offset, offset + limit);
     return {
       filesScanned: result.filesScanned,
@@ -1470,10 +1479,15 @@ const postRoutes: Record<string, PostHandler> = {
     const errors: string[] = [];
     for (const filePath of files) {
       try {
-        if (fs.existsSync(filePath)) {
-          const stat = fs.statSync(filePath);
+        const resolved = path.resolve(filePath);
+        if (!resolved.startsWith(CLAUDE_DIR + path.sep)) {
+          errors.push(`${filePath}: path outside Claude directory`);
+          continue;
+        }
+        if (fs.existsSync(resolved)) {
+          const stat = fs.statSync(resolved);
           freedBytes += stat.size;
-          fs.unlinkSync(filePath);
+          fs.unlinkSync(resolved);
           deleted++;
         }
       } catch (e) {
@@ -1526,11 +1540,23 @@ const postRoutes: Record<string, PostHandler> = {
 export function createDashboardServer(authToken?: string): http.Server {
   const html = generateDashboardHTML();
 
+  const CORS_HEADERS = {
+    "Access-Control-Allow-Origin": "http://localhost",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  };
+
   const server = http.createServer(async (req, res) => {
     const { pathname, params } = parseUrl(req.url || "/");
 
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, CORS_HEADERS);
+      res.end();
+      return;
+    }
+
     if (req.method === "GET" && pathname === "/") {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", ...CORS_HEADERS });
       res.end(html);
       return;
     }
@@ -1589,10 +1615,10 @@ export function createDashboardServer(authToken?: string): http.Server {
       if (handler) {
         try {
           const data = await handler(params);
-          res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-cache" });
+          res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-cache", ...CORS_HEADERS });
           res.end(JSON.stringify(data));
         } catch (err) {
-          res.writeHead(500, { "Content-Type": "application/json" });
+          res.writeHead(500, { "Content-Type": "application/json", ...CORS_HEADERS });
           res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
         }
         return;

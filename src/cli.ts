@@ -124,7 +124,7 @@ function formatDate(date: Date): string {
 
 function printHelp() {
   console.log(`
-Claude Code Toolkit v1.4.0
+Claude Code Toolkit v1.4.1
 Maintain, optimize, secure, and troubleshoot your Claude Code installation.
 
 USAGE:
@@ -331,7 +331,7 @@ function parseArgs(args: string[]): {
     }
 
     if (arg === "-v" || arg === "--version") {
-      console.log("1.4.0");
+      console.log("1.4.1");
       process.exit(0);
     }
 
@@ -379,12 +379,16 @@ function parseArgs(args: string[]): {
     }
 
     if (arg === "--days") {
-      result.days = parseInt(args[++i], 10);
+      const v = parseInt(args[++i], 10);
+      if (!Number.isFinite(v) || v <= 0) { console.error(`--days requires a positive integer`); process.exit(1); }
+      result.days = v;
       continue;
     }
 
     if (arg === "--limit") {
-      result.limit = parseInt(args[++i], 10);
+      const v = parseInt(args[++i], 10);
+      if (!Number.isFinite(v) || v <= 0) { console.error(`--limit requires a positive integer`); process.exit(1); }
+      result.limit = v;
       continue;
     }
 
@@ -449,7 +453,9 @@ function parseArgs(args: string[]): {
     }
 
     if (arg === "--port") {
-      result.port = parseInt(args[++i], 10);
+      const v = parseInt(args[++i], 10);
+      if (!Number.isFinite(v) || v < 1 || v > 65535) { console.error(`--port requires a valid port number (1-65535)`); process.exit(1); }
+      result.port = v;
       continue;
     }
 
@@ -479,7 +485,9 @@ function parseArgs(args: string[]): {
     }
 
     if (arg === "--interval") {
-      result.interval = parseInt(args[++i], 10);
+      const v = parseInt(args[++i], 10);
+      if (!Number.isFinite(v) || v <= 0) { console.error(`--interval requires a positive integer`); process.exit(1); }
+      result.interval = v;
       continue;
     }
 
@@ -1020,14 +1028,14 @@ async function cmdContext(file?: string) {
   console.log(formatContextEstimate(estimate));
 }
 
-async function cmdAnalytics() {
+async function cmdAnalytics(days = 30) {
   if (!fs.existsSync(PROJECTS_DIR)) {
     console.error(`Claude projects directory not found: ${PROJECTS_DIR}`);
     process.exit(1);
   }
 
   console.log("Generating analytics...\n");
-  const analytics = generateUsageAnalytics(PROJECTS_DIR, 30);
+  const analytics = generateUsageAnalytics(PROJECTS_DIR, days);
   console.log(formatUsageAnalytics(analytics));
 }
 
@@ -1096,7 +1104,7 @@ async function cmdClean(dryRun: boolean, days: number, category?: string) {
   const analysis = analyzeClaudeStorage();
   console.log(formatStorageReport(analysis));
 
-  const options = { dryRun: dryRun || true, days, categories: category ? [category] : undefined };
+  const options = { dryRun: true, days, categories: category ? [category] : undefined };
   const targets = findCleanupTargets(undefined, options);
 
   if (targets.length === 0) {
@@ -1672,7 +1680,7 @@ async function main() {
       await cmdContext(args.file);
       break;
     case "analytics":
-      await cmdAnalytics();
+      await cmdAnalytics(args.days);
       break;
     case "duplicates":
       await cmdDuplicates();

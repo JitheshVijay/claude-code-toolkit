@@ -85,8 +85,9 @@ function commandExists(command: string): boolean {
   if (path.isAbsolute(command)) {
     return fs.existsSync(command);
   }
+  const finder = process.platform === "win32" ? "where" : "which";
   try {
-    execFileSync("which", [command], { stdio: "pipe" });
+    execFileSync(finder, [command], { stdio: "pipe" });
     return true;
   } catch {
     return false;

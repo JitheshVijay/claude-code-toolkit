@@ -508,7 +508,7 @@ describe("Dashboard", () => {
     });
 
     it("should set no-cache header on API responses", async () => {
-      const res = await request(server, "/api/overview");
+      const res = await request(server, "/api/alerts");
       expect(res.headers["cache-control"]).toBe("no-cache");
     });
 

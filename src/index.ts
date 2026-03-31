@@ -106,7 +106,7 @@ function formatContentType(type: string): string {
 const server = new Server(
   {
     name: "claude-code-toolkit",
-    version: "1.2.0",
+    version: "1.4.1",
   },
   {
     capabilities: {
@@ -537,6 +537,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
         let files: string[];
         if (targetPath) {
+          if (!fs.existsSync(targetPath)) {
+            return { content: [{ type: "text", text: `Path not found: ${targetPath}` }] };
+          }
           if (fs.statSync(targetPath).isDirectory()) {
             files = findAllJsonlFiles(targetPath);
           } else {
@@ -1874,7 +1877,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.error("Claude Code Toolkit MCP Server v1.2.0 running on stdio");
+  console.error("Claude Code Toolkit MCP Server v1.4.1 running on stdio");
 }
 
 main().catch(console.error);

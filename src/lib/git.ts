@@ -70,7 +70,8 @@ export function getGitInfo(projectPath: string): GitInfo | null {
 }
 
 export function linkSessionsToGit(claudeDir?: string): GitLinkReport {
-  const sessions = listSessions(claudeDir);
+  const projectsDir = claudeDir ? path.join(claudeDir, "projects") : undefined;
+  const sessions = listSessions(projectsDir);
   const report: GitLinkReport = {
     sessionsWithGit: 0,
     sessionsWithoutGit: 0,

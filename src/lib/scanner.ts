@@ -1526,19 +1526,8 @@ export interface DuplicateReport {
   generatedAt: Date;
 }
 
-function simpleHash(str: string): string {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    const char = str.charCodeAt(i);
-    hash = ((hash << 5) - hash) + char;
-    hash = hash & hash;
-  }
-  return Math.abs(hash).toString(36);
-}
-
 function contentFingerprint(content: string, maxLen = 10000): string {
-  const normalized = content.slice(0, maxLen);
-  return simpleHash(normalized);
+  return crypto.createHash("sha1").update(content.slice(0, maxLen)).digest("hex");
 }
 
 export function findDuplicates(projectsDir: string): DuplicateReport {
@@ -1963,7 +1952,7 @@ const DEFAULT_CONFIG: MaintenanceConfig = {
 };
 
 export function getMaintenanceConfigPath(): string {
-  return path.join(path.dirname(path.dirname(process.env.HOME || "")), ".claude", "maintenance.json");
+  return path.join(process.env.HOME || os.homedir(), ".claude", "maintenance.json");
 }
 
 export function loadMaintenanceConfig(configPath?: string): MaintenanceConfig {

@@ -760,7 +760,16 @@ export function enforceRetention(projectsDir = PROJECTS_DIR, options?: { days?: 
   for (const file of files) {
     try {
       const stat = fs.statSync(file);
-      if (stat.mtime.getTime() < threshold) {
+      let sessionDate = stat.mtime;
+      try {
+        const content = fs.readFileSync(file, "utf-8");
+        const lines = content.split("\n").filter(l => l.trim());
+        if (lines.length > 0) {
+          const last = JSON.parse(lines[lines.length - 1]);
+          if (last.timestamp) sessionDate = new Date(last.timestamp);
+        }
+      } catch { /* fall back to mtime */ }
+      if (sessionDate.getTime() < threshold) {
         result.sessionsDeleted++;
         result.spaceFreed += stat.size;
         if (!dryRun) {
