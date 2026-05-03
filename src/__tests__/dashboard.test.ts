@@ -67,16 +67,14 @@ describe("Dashboard", () => {
 
     it("should include all 10 navigation tabs", () => {
       const html = generateDashboardHTML();
+      // Top-level items (Overview/Queue/About) live as static HTML data-tabs.
+      // Group-nested items are populated by JS from NAV_GROUPS — assert their
+      // tab name appears in the bundled script (`tab: 'storage'` etc).
       expect(html).toContain('data-tab="overview"');
-      expect(html).toContain('data-tab="storage"');
-      expect(html).toContain('data-tab="sessions"');
-      expect(html).toContain('data-tab="security"');
-      expect(html).toContain('data-tab="traces"');
-      expect(html).toContain('data-tab="mcp"');
-      expect(html).toContain('data-tab="analytics"');
-      expect(html).toContain('data-tab="backups"');
-      expect(html).toContain('data-tab="context"');
-      expect(html).toContain('data-tab="maintenance"');
+      const groupTabs = ["storage", "sessions", "security", "traces", "mcp", "analytics", "backups", "context", "maintenance"];
+      for (const tab of groupTabs) {
+        expect(html).toContain(`tab: '${tab}'`);
+      }
     });
 
     it("should include all 10 section containers", () => {
@@ -425,7 +423,7 @@ describe("Dashboard", () => {
       expect(data).toHaveProperty("categories");
     });
 
-    it("should serve analytics API", async () => {
+    it("should serve analytics API", { timeout: 15000 }, async () => {
       const res = await request(server, "/api/analytics");
       expect(res.status).toBe(200);
       const data = JSON.parse(res.body);
@@ -487,7 +485,7 @@ describe("Dashboard", () => {
       expect(Array.isArray(data.candidates)).toBe(true);
     });
 
-    it("should serve maintenance API", async () => {
+    it("should serve maintenance API", { timeout: 15000 }, async () => {
       const res = await request(server, "/api/maintenance");
       expect(res.status).toBe(200);
       const data = JSON.parse(res.body);

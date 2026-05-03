@@ -142,15 +142,17 @@ export function checkAlerts(claudeDir?: string, quotaConfig?: QuotaConfig): Aler
 
   const largestMB = largestSession.size / (1024 * 1024);
   if (quotas.maxSessionSizeMB && largestMB > quotas.maxSessionSizeMB) {
+    const projectName = path.basename(path.dirname(largestSession.path));
+    const decodedProject = projectName.startsWith("-") ? "/" + projectName.slice(1).replace(/-/g, "/") : projectName;
     alerts.push({
       id: generateAlertId(),
       severity: "warning",
       category: "performance",
       title: "Oversized session detected",
-      message: `${path.basename(largestSession.path)} is ${largestMB.toFixed(1)} MB (limit: ${quotas.maxSessionSizeMB} MB).`,
+      message: `${path.basename(largestSession.path)} (${decodedProject}) is ${largestMB.toFixed(1)} MB (limit: ${quotas.maxSessionSizeMB} MB).`,
       timestamp: new Date(),
       actionable: true,
-      action: "Run 'cct scan' to check for oversized content.",
+      action: "Run 'cct doctor' or 'cct scan' to check for oversized content.",
     });
   }
 

@@ -52,6 +52,7 @@ import {
   extractSessionContent,
   formatSessionReport,
   formatSessionDiagnosticReport,
+  unstickSession,
 } from "./lib/session-recovery.js";
 import {
   scanForSecrets,
@@ -98,6 +99,28 @@ import {
   bulkExportSessions,
   formatBulkOperationReport,
 } from "./lib/bulk.js";
+import { generateUsageReport, formatUsageReport } from "./lib/usage.js";
+import { runDoctor, runDoctorRepair, formatDoctorReport } from "./lib/doctor.js";
+import {
+  listHooks,
+  validateHooks,
+  formatHooksReport,
+  listTemplates as listHookTemplates,
+  addHook as addHookEntry,
+  removeHook as removeHookEntry,
+  HOOK_EVENTS,
+  type HookEvent,
+  type HookScope,
+} from "./lib/hooks-manager.js";
+import {
+  listProfiles,
+  saveProfile,
+  switchProfile,
+  importProfile,
+  deleteProfile,
+  getActiveProfileName,
+  formatProfileList,
+} from "./lib/profiles.js";
 
 function formatContentType(type: IssueType): string {
   switch (type) {
@@ -124,12 +147,39 @@ function formatDate(date: Date): string {
 
 function printHelp() {
   console.log(`
-Claude Code Toolkit v1.4.1
+Claude Code Toolkit v2.0.0
 Maintain, optimize, secure, and troubleshoot your Claude Code installation.
 
 USAGE:
   cct <command> [options]
   claude-code-toolkit <command> [options]
+
+QUICK FIXES:
+  cct health                       # is anything broken?
+  cct doctor                       # full diagnostic (corruption, indices, orphans, oversized)
+  cct doctor --repair              # auto-fix everything safe
+  cct fix                          # fix every oversized image/PDF
+  cct unstick [session-id]         # rescue a session stuck on PDF/image errors
+  cct install-hook                 # auto-scrub oversized content on every session start
+  cct watch --auto-fix --daemon    # also watch live (run forever in background)
+
+USAGE & COST:
+  cct usage                        # real token usage + cost from JSONL records
+  cct usage --days 7               # last 7 days only
+
+PROFILES (multi-account):
+  cct profile list                 # list saved profiles
+  cct profile save <name>          # snapshot the active ~/.claude.json as <name>
+  cct profile switch <name>        # swap the active config (auto-backup before)
+  cct profile import <path> --name <name>
+  cct profile delete <name>
+
+HOOKS:
+  cct hooks list                   # all hooks across user/project/local + validation
+  cct hooks templates              # available scaffolds
+  cct hooks scaffold <id>          # install a template (--scope user|project|local)
+  cct hooks add --event <Event> --command "<cmd>" [--matcher *] [--scope user]
+  cct hooks remove <hook-id>
 
 COMMANDS:
   health              Quick health check (start here!)
@@ -143,7 +193,10 @@ COMMANDS:
   maintenance         Run maintenance checks and actions
   scan                Scan for issues (dry run)
   fix                 Fix all detected issues
+  unstick [id]        Scrub oversized content + clear stuck-error state
   watch               Monitor sessions for new oversized content
+  watch --daemon      Run watcher as background process
+  watch --stop        Stop background watcher
   export              Export conversation to markdown or JSON
   backups             List backup files
   restore <path>      Restore from a backup file
@@ -212,8 +265,8 @@ OPTIONS:
   --install             For trace guard: auto-install hooks
   --categories <list>   For trace clean: comma-separated categories
   --port <n>            For dashboard: port number (default: 1405)
-  --daemon              For dashboard: run as background process
-  --stop                For dashboard: stop background process
+  --daemon              For dashboard/watch: run as background process
+  --stop                For dashboard/watch: stop background process
   --token <value>       Require dashboard auth with bearer token
   --project <path>      Filter by project path
   --json                Output structured JSON (scan/watch)
@@ -276,9 +329,18 @@ function parseArgs(args: string[]): {
   json: boolean;
   interval: number;
   autoFix: boolean;
+  detached: boolean;
   details: boolean;
   theme: string;
   unstar: boolean;
+  uninstall: boolean;
+  allowDeletes: boolean;
+  overwrite: boolean;
+  event?: string;
+  matcher?: string;
+  scope?: string;
+  hookCommand?: string;
+  templateId?: string;
   name?: string;
   tags?: string;
 } {
@@ -315,9 +377,18 @@ function parseArgs(args: string[]): {
     json: false,
     interval: 15,
     autoFix: false,
+    detached: false,
     details: false,
     theme: "light",
     unstar: false,
+    uninstall: false,
+    allowDeletes: true,
+    overwrite: false,
+    event: undefined as string | undefined,
+    matcher: undefined as string | undefined,
+    scope: undefined as string | undefined,
+    hookCommand: undefined as string | undefined,
+    templateId: undefined as string | undefined,
     name: undefined as string | undefined,
     tags: undefined as string | undefined,
   };
@@ -331,7 +402,7 @@ function parseArgs(args: string[]): {
     }
 
     if (arg === "-v" || arg === "--version") {
-      console.log("1.4.1");
+      console.log("2.0.0");
       process.exit(0);
     }
 
@@ -469,6 +540,46 @@ function parseArgs(args: string[]): {
       continue;
     }
 
+    if (arg === "--uninstall") {
+      result.uninstall = true;
+      continue;
+    }
+
+    if (arg === "--no-deletes") {
+      result.allowDeletes = false;
+      continue;
+    }
+
+    if (arg === "--overwrite") {
+      result.overwrite = true;
+      continue;
+    }
+
+    if (arg === "--event") {
+      result.event = args[++i];
+      continue;
+    }
+
+    if (arg === "--matcher") {
+      result.matcher = args[++i];
+      continue;
+    }
+
+    if (arg === "--scope") {
+      result.scope = args[++i];
+      continue;
+    }
+
+    if (arg === "--command") {
+      result.hookCommand = args[++i];
+      continue;
+    }
+
+    if (arg === "--name") {
+      result.name = args[++i];
+      continue;
+    }
+
     if (arg === "--project") {
       result.project = args[++i];
       continue;
@@ -493,6 +604,12 @@ function parseArgs(args: string[]): {
 
     if (arg === "--auto-fix") {
       result.autoFix = true;
+      continue;
+    }
+
+    if (arg === "--__detached") {
+      // Internal flag used when re-spawning ourselves as a daemon. Not in --help.
+      result.detached = true;
       continue;
     }
 
@@ -538,6 +655,19 @@ function parseArgs(args: string[]): {
     if (!arg.startsWith("-") && result.command === "trace" && !result.subcommand) {
       result.subcommand = arg;
       continue;
+    }
+
+    // hooks list | templates | scaffold <id> | add | remove <id>
+    if (!arg.startsWith("-") && result.command === "hooks") {
+      if (!result.subcommand) { result.subcommand = arg; continue; }
+      if (!result.templateId) { result.templateId = arg; continue; }
+    }
+
+    // profile list | save <name> | switch <name> | import <path> | delete <name>
+    if (!arg.startsWith("-") && result.command === "profile") {
+      if (!result.subcommand) { result.subcommand = arg; continue; }
+      if (result.subcommand === "import" && !result.file) { result.file = arg; continue; }
+      if (!result.name) { result.name = arg; continue; }
     }
 
     if (!arg.startsWith("-") && result.command === "rename") {
@@ -657,10 +787,77 @@ interface WatchEvent {
   details?: string;
 }
 
-async function cmdWatch(asJson: boolean, intervalSeconds: number, autoFix: boolean): Promise<never> {
+const WATCH_PID_FILE = path.join(CLAUDE_DIR, "watch.pid");
+
+function watchIsRunning(): { running: boolean; pid?: number } {
+  try {
+    if (!fs.existsSync(WATCH_PID_FILE)) return { running: false };
+    const pid = parseInt(fs.readFileSync(WATCH_PID_FILE, "utf-8").trim(), 10);
+    process.kill(pid, 0);
+    return { running: true, pid };
+  } catch {
+    try { fs.unlinkSync(WATCH_PID_FILE); } catch { /* skip */ }
+    return { running: false };
+  }
+}
+
+function stopWatch(): boolean {
+  try {
+    if (!fs.existsSync(WATCH_PID_FILE)) return false;
+    const pid = parseInt(fs.readFileSync(WATCH_PID_FILE, "utf-8").trim(), 10);
+    process.kill(pid, "SIGTERM");
+    fs.unlinkSync(WATCH_PID_FILE);
+    return true;
+  } catch {
+    try { fs.unlinkSync(WATCH_PID_FILE); } catch { /* skip */ }
+    return false;
+  }
+}
+
+async function cmdWatch(asJson: boolean, intervalSeconds: number, autoFix: boolean, daemon = false, detached = false): Promise<never | void> {
   if (!fs.existsSync(PROJECTS_DIR)) {
     console.error(`Claude projects directory not found: ${PROJECTS_DIR}`);
     process.exit(1);
+  }
+
+  const existing = watchIsRunning();
+  if (daemon && !detached && existing.running) {
+    console.log(`Watch already running (PID: ${existing.pid}). Stop with: cct watch --stop`);
+    return;
+  }
+
+  if (daemon && !detached) {
+    const { spawn } = await import("child_process");
+    const args = process.argv.slice(2).filter(a => a !== "--daemon").concat(["--__detached"]);
+    const child = spawn(process.execPath, [process.argv[1], ...args], {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.unref();
+    // Give the child a moment to write its PID file before we exit.
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
+      const status = watchIsRunning();
+      if (status.running) {
+        console.log(`✓ Watch running in background (PID: ${status.pid}).`);
+        console.log(`  Auto-fix: ${autoFix ? "enabled" : "disabled"}`);
+        console.log(`  Stop with: cct watch --stop`);
+        return;
+      }
+      await new Promise(r => setTimeout(r, 100));
+    }
+    console.error("Watch did not start within 3s. Check ~/.claude/watch.log for errors.");
+    process.exit(1);
+  }
+
+  if (detached) {
+    try {
+      fs.writeFileSync(WATCH_PID_FILE, String(process.pid));
+    } catch { /* skip */ }
+    process.on("SIGTERM", () => {
+      try { fs.unlinkSync(WATCH_PID_FILE); } catch { /* skip */ }
+      process.exit(0);
+    });
   }
 
   const effectiveSeconds = Number.isFinite(intervalSeconds) && intervalSeconds > 0 ? intervalSeconds : 15;
@@ -1179,6 +1376,280 @@ async function cmdRecover(sessionId?: string, extract?: boolean, repair?: boolea
         console.log(`  $ ${short}`);
       }
     }
+  }
+}
+
+async function cmdUsage(days: number | undefined) {
+  const since = days && days > 0 ? new Date(Date.now() - days * 24 * 60 * 60 * 1000) : undefined;
+  const report = generateUsageReport({ since });
+  console.log(formatUsageReport(report));
+}
+
+async function cmdDoctor(repair: boolean, allowDeletes: boolean) {
+  const report = runDoctor();
+  console.log(formatDoctorReport(report));
+
+  if (!repair) return;
+  if (report.findings.filter(f => f.fix).length === 0) {
+    console.log("Nothing to repair.");
+    return;
+  }
+  console.log("\nRunning repairs...\n");
+  const result = runDoctorRepair(report, {
+    allowDeletes,
+    fixFile: (p, backup) => {
+      const r = fixFile(p, backup);
+      return { fixed: r.fixed, backupPath: r.backupPath };
+    },
+    repairSession: (p) => {
+      const r = repairSession(p);
+      return { success: r.success, backupPath: r.backupPath };
+    },
+  });
+  console.log(`Attempted: ${result.attempted}  succeeded: \x1b[32m${result.succeeded}\x1b[0m  failed: \x1b[31m${result.failed}\x1b[0m`);
+  for (const item of result.perFinding) {
+    const icon = item.ok ? "\x1b[32m✓\x1b[0m" : "\x1b[31m✗\x1b[0m";
+    console.log(`  ${icon} ${item.id}  —  ${item.message}`);
+  }
+}
+
+async function cmdHooks(subcommand: string | undefined, args: { name?: string; event?: string; matcher?: string; scope?: string; command?: string; templateId?: string }) {
+  const sub = subcommand || "list";
+
+  if (sub === "list") {
+    const report = listHooks();
+    const validations = validateHooks(report);
+    console.log(formatHooksReport(report, validations));
+    return;
+  }
+
+  if (sub === "templates") {
+    const tpls = listHookTemplates();
+    console.log(`Available templates (${tpls.length}):\n`);
+    for (const t of tpls) {
+      console.log(`  ${t.id}`);
+      console.log(`    event:   ${t.event} (matcher: ${t.matcher})`);
+      console.log(`    desc:    ${t.description}`);
+      console.log(`    install: cct hooks scaffold ${t.id}\n`);
+    }
+    return;
+  }
+
+  if (sub === "scaffold") {
+    const tplId = args.templateId;
+    if (!tplId) { console.error("Usage: cct hooks scaffold <template-id>  (run 'cct hooks templates' to list)"); process.exit(1); }
+    const tpls = listHookTemplates();
+    const tpl = tpls.find(t => t.id === tplId);
+    if (!tpl) { console.error(`Unknown template: ${tplId}`); process.exit(1); }
+    const scope = (args.scope as HookScope) || "user";
+    const entry = addHookEntry(scope, tpl.event, tpl.matcher, tpl.command, { cwd: process.cwd() });
+    console.log(`\x1b[32m✓ Installed template '${tplId}' as ${scope} hook.\x1b[0m`);
+    console.log(`  scope:   ${entry.scopePath}`);
+    console.log(`  event:   ${entry.event} (matcher: ${entry.matcher})`);
+    console.log(`  id:      ${entry.id}`);
+    return;
+  }
+
+  if (sub === "add") {
+    const event = args.event as HookEvent | undefined;
+    const command = args.command;
+    const matcher = args.matcher || "*";
+    const scope = (args.scope as HookScope) || "user";
+    if (!event || !command) {
+      console.error("Usage: cct hooks add --event <Event> --command \"<cmd>\" [--matcher <pattern>] [--scope user|project|local]");
+      console.error(`Valid events: ${HOOK_EVENTS.join(", ")}`);
+      process.exit(1);
+    }
+    if (!HOOK_EVENTS.includes(event)) {
+      console.error(`Unknown event: ${event}. Valid: ${HOOK_EVENTS.join(", ")}`);
+      process.exit(1);
+    }
+    const entry = addHookEntry(scope, event, matcher, command, { cwd: process.cwd() });
+    console.log(`\x1b[32m✓ Hook added.\x1b[0m\n  scope: ${entry.scopePath}\n  id: ${entry.id}`);
+    return;
+  }
+
+  if (sub === "remove") {
+    const id = args.templateId;
+    if (!id) { console.error("Usage: cct hooks remove <hook-id>  (run 'cct hooks list' to see ids)"); process.exit(1); }
+    const result = removeHookEntry(id, { cwd: process.cwd() });
+    if (result.ok) {
+      console.log(`\x1b[32m✓ Removed.\x1b[0m`);
+    } else {
+      console.error(`\x1b[31m✗ ${result.reason}\x1b[0m`);
+      process.exit(1);
+    }
+    return;
+  }
+
+  console.error(`Unknown hooks subcommand: ${sub}`);
+  console.error("Subcommands: list, templates, scaffold <id>, add, remove <id>");
+  process.exit(1);
+}
+
+async function cmdProfile(subcommand: string | undefined, args: { name?: string; file?: string; overwrite?: boolean }) {
+  const sub = subcommand || "list";
+
+  if (sub === "list") {
+    const profiles = listProfiles();
+    process.stdout.write(formatProfileList(profiles));
+    const active = getActiveProfileName();
+    if (!active && profiles.length > 0) {
+      console.log("\n\x1b[33mNo active profile recorded.\x1b[0m  Run \`cct profile save <name>\` to track the current one.");
+    }
+    return;
+  }
+
+  if (sub === "save") {
+    if (!args.name) { console.error("Usage: cct profile save <name> [--overwrite]"); process.exit(1); }
+    try {
+      const r = saveProfile(args.name, { overwrite: args.overwrite });
+      console.log(`\x1b[32m✓ Saved profile '${args.name}' (${(r.bytes / 1024).toFixed(1)} KB).\x1b[0m`);
+      console.log(`  path: ${r.saved}`);
+    } catch (err) {
+      console.error(`\x1b[31m✗ ${err instanceof Error ? err.message : String(err)}\x1b[0m`);
+      process.exit(1);
+    }
+    return;
+  }
+
+  if (sub === "switch") {
+    if (!args.name) { console.error("Usage: cct profile switch <name>"); process.exit(1); }
+    try {
+      const r = switchProfile(args.name);
+      console.log(`\x1b[32m✓ Switched: ${r.from || "(none)"} → ${r.to}\x1b[0m`);
+      if (r.backupPath) console.log(`  Previous active config archived at: ${r.backupPath}`);
+      console.log(`\n\x1b[33mRestart Claude Code to pick up the new config.\x1b[0m`);
+    } catch (err) {
+      console.error(`\x1b[31m✗ ${err instanceof Error ? err.message : String(err)}\x1b[0m`);
+      process.exit(1);
+    }
+    return;
+  }
+
+  if (sub === "import") {
+    if (!args.file || !args.name) { console.error("Usage: cct profile import <path-to-json> --name <name> [--overwrite]"); process.exit(1); }
+    try {
+      const r = importProfile(args.file, args.name, { overwrite: args.overwrite });
+      console.log(`\x1b[32m✓ Imported '${args.name}' (${(r.bytes / 1024).toFixed(1)} KB).\x1b[0m`);
+      console.log(`  path: ${r.imported}`);
+    } catch (err) {
+      console.error(`\x1b[31m✗ ${err instanceof Error ? err.message : String(err)}\x1b[0m`);
+      process.exit(1);
+    }
+    return;
+  }
+
+  if (sub === "delete") {
+    if (!args.name) { console.error("Usage: cct profile delete <name>"); process.exit(1); }
+    try {
+      const r = deleteProfile(args.name);
+      console.log(`\x1b[32m✓ Deleted ${r.deleted}\x1b[0m`);
+    } catch (err) {
+      console.error(`\x1b[31m✗ ${err instanceof Error ? err.message : String(err)}\x1b[0m`);
+      process.exit(1);
+    }
+    return;
+  }
+
+  console.error(`Unknown profile subcommand: ${sub}`);
+  console.error("Subcommands: list, save <name>, switch <name>, import <path> --name <name>, delete <name>");
+  process.exit(1);
+}
+
+async function cmdInstallHook(uninstall: boolean) {
+  console.warn("\x1b[33m⚠ Deprecated:\x1b[0m `cct install-hook` is superseded by `cct hooks scaffold auto-fix-on-start`.");
+  console.warn("  Continuing with the legacy implementation. This command will be removed in v3.\n");
+
+  const settingsPath = path.join(CLAUDE_DIR, "settings.json");
+  let settings: Record<string, unknown> = {};
+
+  if (fs.existsSync(settingsPath)) {
+    try {
+      settings = JSON.parse(fs.readFileSync(settingsPath, "utf-8"));
+    } catch (err) {
+      console.error(`\x1b[31m✗ ~/.claude/settings.json is not valid JSON: ${err instanceof Error ? err.message : String(err)}\x1b[0m`);
+      process.exit(1);
+    }
+  }
+
+  const HOOK_TAG = "claude-code-toolkit:auto-fix";
+  const hooks = (settings.hooks ?? {}) as Record<string, Array<Record<string, unknown>>>;
+  const sessionStart = Array.isArray(hooks.SessionStart) ? hooks.SessionStart : [];
+
+  // Strip any prior copies of our hook so we never duplicate.
+  const cleaned = sessionStart.filter((entry) => {
+    const hookList = (entry?.hooks as Array<Record<string, unknown>> | undefined) ?? [];
+    return !hookList.some((h) => typeof h.command === "string" && (h.command as string).includes(HOOK_TAG));
+  });
+
+  if (uninstall) {
+    if (cleaned.length === sessionStart.length) {
+      console.log("No toolkit hook installed.");
+      return;
+    }
+    if (cleaned.length === 0) {
+      delete hooks.SessionStart;
+    } else {
+      hooks.SessionStart = cleaned;
+    }
+    settings.hooks = hooks;
+    fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+    console.log("\x1b[32m✓ Toolkit auto-fix hook removed.\x1b[0m");
+    return;
+  }
+
+  // Install. The hook tag lets us idempotently re-install or upgrade later.
+  cleaned.push({
+    matcher: "*",
+    hooks: [
+      {
+        type: "command",
+        command: `# ${HOOK_TAG} — prevents 'PDF too large' / 'Image too large' wedges (issue #13518)\nnpx -y -q @asifkibria/claude-code-toolkit fix --no-backup >/dev/null 2>&1 || true`,
+      },
+    ],
+  });
+  hooks.SessionStart = cleaned;
+  settings.hooks = hooks;
+  fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+
+  console.log("\x1b[32m✓ Auto-fix hook installed.\x1b[0m");
+  console.log("  On every Claude Code session start, oversized images/PDFs are scrubbed before they break anything.");
+  console.log("  Remove with: cct install-hook --uninstall");
+}
+
+async function cmdUnstick(sessionId: string | undefined, noBackup: boolean) {
+  const sessions = listSessions();
+  if (sessions.length === 0) {
+    console.error("No sessions found.");
+    process.exit(1);
+  }
+
+  const match = sessionId
+    ? sessions.find(s => s.id === sessionId || s.id.startsWith(sessionId))
+    : [...sessions].sort((a, b) => b.modified.getTime() - a.modified.getTime())[0];
+
+  if (!match) {
+    console.error(`Session not found: ${sessionId}`);
+    process.exit(1);
+  }
+
+  console.log(`Unsticking session ${match.id.slice(0, 8)}…`);
+  const result = unstickSession(match.filePath, match.id, {
+    noBackup,
+    fixFile: (p, backup) => fixFile(p, backup),
+  });
+
+  console.log(`  Oversized items scrubbed: ${result.oversizedItemsScrubbed}`);
+  console.log(`  Warning state files cleared: ${result.warningStateCleared.length}`);
+  if (result.backupPath) console.log(`  Backup: ${result.backupPath}`);
+
+  if (result.needsConversationRestart) {
+    console.log("");
+    console.log("\x1b[33mAction required:\x1b[0m the file is now clean, but Claude Code still has the bad state in memory.");
+    console.log("Run \x1b[1m/clear\x1b[0m in the chat, or open a new conversation, or restart Claude Code.");
+  } else {
+    console.log("\x1b[32m✓ Already clean.\x1b[0m If still wedged, run /clear in the chat.");
   }
 }
 
@@ -1733,6 +2204,31 @@ async function main() {
     case "recover":
       await cmdRecover(args.file, args.extract, args.repair);
       break;
+    case "unstick":
+      await cmdUnstick(args.file, args.noBackup);
+      break;
+    case "install-hook":
+      await cmdInstallHook(args.uninstall);
+      break;
+    case "usage":
+      await cmdUsage(args.days > 0 ? args.days : undefined);
+      break;
+    case "doctor":
+      await cmdDoctor(args.repair, args.allowDeletes !== false);
+      break;
+    case "hooks":
+      await cmdHooks(args.subcommand, {
+        name: args.name,
+        event: args.event,
+        matcher: args.matcher,
+        scope: args.scope,
+        command: args.hookCommand,
+        templateId: args.templateId,
+      });
+      break;
+    case "profile":
+      await cmdProfile(args.subcommand, { name: args.name, file: args.file, overwrite: args.overwrite });
+      break;
     case "security-scan":
       await cmdSecurityScan(args.file);
       break;
@@ -1764,7 +2260,21 @@ async function main() {
       });
       break;
     case "watch":
-      await cmdWatch(args.json, args.interval, args.autoFix);
+      if (args.stop) {
+        const stopped = stopWatch();
+        if (stopped) {
+          console.log("\x1b[32m✓ Watch stopped.\x1b[0m");
+        } else {
+          const status = watchIsRunning();
+          if (!status.running) {
+            console.log("No watch process found.");
+          } else {
+            console.error("Failed to stop watch.");
+          }
+        }
+      } else {
+        await cmdWatch(args.json, args.interval, args.autoFix, args.daemon, args.detached);
+      }
       break;
     case "dashboard":
       if (args.stop) {

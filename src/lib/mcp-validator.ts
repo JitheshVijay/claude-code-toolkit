@@ -562,6 +562,11 @@ export function analyzeMcpPerformance(claudeDir?: string): McpPerformanceReport 
   let totalCalls = 0;
   let totalErrors = 0;
 
+  // tool_use_id → toolName, but only for MCP calls. We use this to attribute
+  // tool_result errors back to the right MCP tool (instead of counting EVERY
+  // tool error against MCP, which produced nonsensical >100% error rates).
+  const mcpUseIds = new Map<string, string>();
+
   for (const file of files) {
     let content: string;
     try {
@@ -591,6 +596,9 @@ export function analyzeMcpPerformance(claudeDir?: string): McpPerformanceReport 
 
             totalCalls++;
 
+            const useId = block.id as string | undefined;
+            if (useId) mcpUseIds.set(useId, toolName);
+
             if (!toolStats.has(toolName)) {
               toolStats.set(toolName, {
                 toolName,
@@ -614,10 +622,20 @@ export function analyzeMcpPerformance(claudeDir?: string): McpPerformanceReport 
           }
 
           if (block.type === "tool_result" && block.is_error) {
-            const toolUseId = block.tool_use_id as string;
-            if (toolUseId) {
-              totalErrors++;
-            }
+            const toolUseId = block.tool_use_id as string | undefined;
+            if (!toolUseId) continue;
+
+            const mcpToolName = mcpUseIds.get(toolUseId);
+            if (!mcpToolName) continue; // Not an MCP error — skip.
+
+            totalErrors++;
+            const stats = toolStats.get(mcpToolName);
+            if (stats) stats.errorCount++;
+
+            const parts = mcpToolName.split("__");
+            const serverName = parts.length >= 2 ? parts[1] : "unknown";
+            const ss = serverStats.get(serverName);
+            if (ss) ss.errors++;
           }
         }
       } catch {

@@ -55,6 +55,7 @@ import {
   extractSessionContent,
   formatSessionReport,
   formatSessionDiagnosticReport,
+  unstickSession,
 } from "./lib/session-recovery.js";
 import {
   scanForSecrets,
@@ -79,6 +80,10 @@ import { scanForPII, formatPIIScanReport } from "./lib/security.js";
 import { analyzeMcpPerformance, formatMcpPerformanceReport } from "./lib/mcp-validator.js";
 import { linkSessionsToGit, formatGitLinkReport } from "./lib/git.js";
 import { checkAlerts, checkQuotas, formatAlertsReport, formatQuotasReport } from "./lib/alerts.js";
+import { generateUsageReport, formatUsageReport } from "./lib/usage.js";
+import { runDoctor, runDoctorRepair, formatDoctorReport } from "./lib/doctor.js";
+import { listHooks, validateHooks, formatHooksReport, listTemplates as listHookTemplates, addHook as addHookEntry, type HookEvent, type HookScope } from "./lib/hooks-manager.js";
+import { listProfiles, saveProfile, switchProfile, getActiveProfileName, formatProfileList } from "./lib/profiles.js";
 
 const CLAUDE_DIR = path.join(os.homedir(), ".claude");
 const PROJECTS_DIR = path.join(CLAUDE_DIR, "projects");
@@ -363,6 +368,98 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             extract: { type: "boolean", description: "Extract salvageable content (messages, edits, commands). Default: false" },
           },
           required: ["session_id"],
+        },
+      },
+      {
+        name: "usage_report",
+        description:
+          "Generate a real (not estimated) token usage and cost report from Claude Code's JSONL records. Returns per-model, per-project, per-day breakdowns plus a 24h/7d/30d burn rate and projected monthly spend.",
+        inputSchema: {
+          type: "object" as const,
+          properties: {
+            days: { type: "number", description: "Only include records from the last N days. Omit for lifetime." },
+          },
+        },
+      },
+      {
+        name: "run_doctor",
+        description:
+          "Full integrity check: detects corrupted JSONL lines, truncated thinking blocks, oversized images/PDFs, sessions over 50 MB, sessions-index drift, orphaned subagent directories, and stale per-session warning state files (the #13518 culprit). Set repair=true to auto-fix everything that's safely repairable.",
+        inputSchema: {
+          type: "object" as const,
+          properties: {
+            repair: { type: "boolean", description: "Run safe repairs after diagnosis. Default: false (report only)." },
+            allow_deletes: { type: "boolean", description: "Allow deleting orphaned/stale state files when repairing. Default: true." },
+          },
+        },
+      },
+      {
+        name: "list_hooks",
+        description:
+          "List Claude Code hooks across user/project/local scopes, with validation warnings for unknown events, missing binaries, and duplicates. Optionally include the catalog of installable templates.",
+        inputSchema: {
+          type: "object" as const,
+          properties: {
+            include_templates: { type: "boolean", description: "Include the template catalog in the response. Default: false." },
+            cwd: { type: "string", description: "Working directory used to resolve project/local scopes. Default: current cwd." },
+          },
+        },
+      },
+      {
+        name: "scaffold_hook",
+        description:
+          "Install a Claude Code hook from the toolkit's template catalog. Templates: auto-fix-on-start, block-claude-md-write, log-bash-commands, redact-secrets-on-stop, delete-old-traces, snapshot-pre-compact.",
+        inputSchema: {
+          type: "object" as const,
+          properties: {
+            template_id: { type: "string", description: "Template id from list_hooks." },
+            scope: { type: "string", enum: ["user", "project", "local"], description: "Where to install the hook. Default: user." },
+            cwd: { type: "string", description: "Working directory used to resolve project/local scopes." },
+          },
+          required: ["template_id"],
+        },
+      },
+      {
+        name: "list_profiles",
+        description:
+          "List saved ~/.claude.json profiles and the currently active one. Profiles let you switch between work/personal accounts or different orgs.",
+        inputSchema: { type: "object" as const, properties: {} },
+      },
+      {
+        name: "switch_profile",
+        description:
+          "Swap the active ~/.claude.json with a saved profile. Auto-creates a backup of the previous active config. The user must restart Claude Code for the new config to take effect.",
+        inputSchema: {
+          type: "object" as const,
+          properties: {
+            name: { type: "string", description: "Profile name to switch to (must exist; see list_profiles)." },
+          },
+          required: ["name"],
+        },
+      },
+      {
+        name: "save_profile",
+        description:
+          "Snapshot the current ~/.claude.json as a named profile so it can be restored later via switch_profile.",
+        inputSchema: {
+          type: "object" as const,
+          properties: {
+            name: { type: "string", description: "Profile name (letters, digits, '-', '_')." },
+            overwrite: { type: "boolean", description: "Overwrite an existing profile of this name. Default: false." },
+          },
+          required: ["name"],
+        },
+      },
+      {
+        name: "unstick_session",
+        description:
+          "Unstick a Claude Code session that's wedged on 'PDF too large' / 'Image too large' style errors. Scrubs oversized base64 content from the JSONL, drops per-session warning state files, and reports what was changed. After running this, the user must start a new conversation in Claude Code so it reloads the cleaned JSONL.",
+        inputSchema: {
+          type: "object" as const,
+          properties: {
+            session_id: { type: "string", description: "Session ID (or prefix) to unstick. If omitted, the most recently modified session is used." },
+            no_backup: { type: "boolean", description: "Skip creating backup. Default: false" },
+          },
         },
       },
       {
@@ -1536,6 +1633,145 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return { content: [{ type: "text", text: output }] };
       }
 
+      case "usage_report": {
+        const days = typedArgs.days as number | undefined;
+        const since = typeof days === "number" && days > 0 ? new Date(Date.now() - days * 24 * 60 * 60 * 1000) : undefined;
+        const report = generateUsageReport({ since });
+        return { content: [{ type: "text", text: formatUsageReport(report) }] };
+      }
+
+      case "run_doctor": {
+        const shouldRepair = typedArgs.repair === true;
+        const allowDeletes = typedArgs.allow_deletes !== false;
+
+        const report = runDoctor();
+        let output = formatDoctorReport(report);
+
+        if (shouldRepair) {
+          const repairable = report.findings.filter(f => f.fix);
+          if (repairable.length === 0) {
+            output += "\n\nNothing repairable.\n";
+          } else {
+            const result = runDoctorRepair(report, {
+              allowDeletes,
+              fixFile: (p, backup) => {
+                const r = fixFile(p, backup);
+                return { fixed: r.fixed, backupPath: r.backupPath };
+              },
+              repairSession: (p) => {
+                const r = repairSession(p);
+                return { success: r.success, backupPath: r.backupPath };
+              },
+            });
+            output += `\n\nRepair: attempted ${result.attempted}, succeeded ${result.succeeded}, failed ${result.failed}\n`;
+            for (const item of result.perFinding.slice(0, 30)) {
+              output += `  ${item.ok ? "✓" : "✗"} ${item.id}  —  ${item.message}\n`;
+            }
+          }
+        }
+        return { content: [{ type: "text", text: output }] };
+      }
+
+      case "list_hooks": {
+        const includeTemplates = typedArgs.include_templates === true;
+        const cwd = typedArgs.cwd as string | undefined;
+        const report = listHooks({ cwd });
+        const validations = validateHooks(report);
+        let output = formatHooksReport(report, validations);
+        if (includeTemplates) {
+          output += "\nAvailable templates:\n";
+          for (const t of listHookTemplates()) {
+            output += `  - ${t.id}: ${t.description}\n`;
+          }
+        }
+        return { content: [{ type: "text", text: output }] };
+      }
+
+      case "scaffold_hook": {
+        const templateId = typedArgs.template_id as string | undefined;
+        if (!templateId) return { content: [{ type: "text", text: "template_id is required" }], isError: true };
+        const scope = ((typedArgs.scope as string | undefined) || "user") as HookScope;
+        const cwd = typedArgs.cwd as string | undefined;
+        const tpl = listHookTemplates().find(t => t.id === templateId);
+        if (!tpl) return { content: [{ type: "text", text: `Unknown template: ${templateId}` }], isError: true };
+        const entry = addHookEntry(scope, tpl.event, tpl.matcher, tpl.command, { cwd });
+        return { content: [{ type: "text", text: `✓ Installed '${templateId}' as ${scope} hook in ${entry.scopePath}\n  event: ${entry.event} (matcher: ${entry.matcher})\n  id: ${entry.id}` }] };
+      }
+
+      case "list_profiles": {
+        const profiles = listProfiles();
+        const active = getActiveProfileName();
+        let output = formatProfileList(profiles);
+        if (active) output += `\nActive: ${active}\n`;
+        return { content: [{ type: "text", text: output }] };
+      }
+
+      case "save_profile": {
+        const name = typedArgs.name as string | undefined;
+        if (!name) return { content: [{ type: "text", text: "name is required" }], isError: true };
+        try {
+          const r = saveProfile(name, { overwrite: typedArgs.overwrite === true });
+          return { content: [{ type: "text", text: `✓ Saved profile '${name}' (${(r.bytes / 1024).toFixed(1)} KB) at ${r.saved}` }] };
+        } catch (err) {
+          return { content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }], isError: true };
+        }
+      }
+
+      case "switch_profile": {
+        const name = typedArgs.name as string | undefined;
+        if (!name) return { content: [{ type: "text", text: "name is required" }], isError: true };
+        try {
+          const r = switchProfile(name);
+          let output = `✓ Switched: ${r.from || "(none)"} → ${r.to}\n`;
+          if (r.backupPath) output += `  Previous active config archived at: ${r.backupPath}\n`;
+          output += `\n⚠️  Restart Claude Code to pick up the new config.`;
+          return { content: [{ type: "text", text: output }] };
+        } catch (err) {
+          return { content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }], isError: true };
+        }
+      }
+
+      case "unstick_session": {
+        const sessionIdInput = typedArgs.session_id as string | undefined;
+        const noBackup = typedArgs.no_backup === true;
+
+        const sessions = listSessions();
+        if (sessions.length === 0) {
+          return { content: [{ type: "text", text: "No sessions found." }], isError: true };
+        }
+
+        const match = sessionIdInput
+          ? sessions.find(s => s.id === sessionIdInput || s.id.startsWith(sessionIdInput))
+          : sessions.sort((a, b) => b.modified.getTime() - a.modified.getTime())[0];
+
+        if (!match) {
+          return { content: [{ type: "text", text: `Session not found: ${sessionIdInput}` }], isError: true };
+        }
+
+        const result = unstickSession(match.filePath, match.id, {
+          noBackup,
+          fixFile: (p, backup) => fixFile(p, backup),
+        });
+
+        let output = `🔧 **Unstick: ${match.id.slice(0, 8)}**\n\n`;
+        output += `- File: \`${result.filePath}\`\n`;
+        output += `- Oversized items scrubbed: **${result.oversizedItemsScrubbed}**\n`;
+        output += `- Warning state files cleared: **${result.warningStateCleared.length}**\n`;
+        if (result.backupPath) output += `- Backup: \`${result.backupPath}\`\n`;
+        output += `\n`;
+
+        if (result.needsConversationRestart) {
+          output += `⚠️  **Action required:** the on-disk file is now clean, but Claude Code keeps the bad state in memory. To finish unsticking:\n\n`;
+          output += `1. Run \`/clear\` in the chat, **or**\n`;
+          output += `2. Open the Command Palette → "Claude Code: New Conversation", **or**\n`;
+          output += `3. Quit and reopen Claude Code.\n`;
+        } else {
+          output += `✓ Nothing to scrub — the session was already clean. If it's still wedged, run \`/clear\` in the chat.\n`;
+        }
+
+        return { content: [{ type: "text", text: output }] };
+      }
+
       case "security_scan": {
         const file = typedArgs.file as string | undefined;
 
@@ -1877,7 +2113,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.error("Claude Code Toolkit MCP Server v1.4.1 running on stdio");
+  console.error("Claude Code Toolkit MCP Server v2.0.0 running on stdio");
 }
 
 main().catch(console.error);

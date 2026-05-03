@@ -5,7 +5,11 @@ import * as os from "os";
 import { execFile } from "child_process";
 import { generateDashboardHTML } from "./dashboard-ui.js";
 import { analyzeClaudeStorage, cleanClaudeDirectory } from "./storage.js";
-import { listSessions, diagnoseSession, repairSession, extractSessionContent } from "./session-recovery.js";
+import { listSessions, diagnoseSession, repairSession, extractSessionContent, unstickSession } from "./session-recovery.js";
+import { generateUsageReport } from "./usage.js";
+import { runDoctor, runDoctorRepair } from "./doctor.js";
+import { listHooks, validateHooks, listTemplates as listHookTemplates, addHook as addHookEntry, removeHook as removeHookEntry, type HookScope, type HookEvent } from "./hooks-manager.js";
+import { listProfiles, saveProfile, switchProfile, deleteProfile, getActiveProfileName, importProfile } from "./profiles.js";
 import { scanForSecrets, auditSession, enforceRetention, generateComplianceReport } from "./security.js";
 import { inventoryTraces, cleanTraces, wipeAllTraces, generateEnhancedPreview, TraceExclusion } from "./trace.js";
 import { diagnoseMcpServers, probeMcpServer, McpServerCapabilities, analyzeMcpPerformance } from "./mcp-validator.js";
@@ -973,6 +977,207 @@ function actionRepair(body: Record<string, unknown>): Record<string, unknown> {
   return { success: result.success, linesRemoved: result.linesRemoved, linesFixed: result.linesFixed, backupPath: result.backupPath, error: result.error };
 }
 
+interface PromptQueueEntry {
+  id: string;
+  prompt: string;
+  context?: string;
+  priority: "high" | "normal" | "low";
+  createdAt: string;
+  status: "queued" | "sent" | "skipped";
+}
+interface PromptQueueFile {
+  prompts: PromptQueueEntry[];
+  status?: { state: "normal" | "cap_reached"; resetTime?: string; source?: string };
+}
+
+const PROMPT_QUEUE_PATH = path.join(CLAUDE_DIR, "prompt-queue.json");
+
+function readPromptQueue(): PromptQueueFile {
+  try {
+    if (!fs.existsSync(PROMPT_QUEUE_PATH)) return { prompts: [], status: { state: "normal", source: "auto" } };
+    return JSON.parse(fs.readFileSync(PROMPT_QUEUE_PATH, "utf-8"));
+  } catch {
+    return { prompts: [], status: { state: "normal", source: "auto" } };
+  }
+}
+
+function writePromptQueue(data: PromptQueueFile): void {
+  fs.mkdirSync(CLAUDE_DIR, { recursive: true });
+  fs.writeFileSync(PROMPT_QUEUE_PATH, JSON.stringify(data, null, 2));
+}
+
+function getPromptQueue(): Record<string, unknown> {
+  const data = readPromptQueue();
+  const queued = data.prompts.filter(p => p.status === "queued").length;
+  const sent = data.prompts.filter(p => p.status === "sent").length;
+  return {
+    prompts: data.prompts,
+    status: data.status || { state: "normal" },
+    counts: { queued, sent, total: data.prompts.length },
+  };
+}
+
+function actionQueueAdd(body: Record<string, unknown>): Record<string, unknown> {
+  const prompt = (body.prompt as string | undefined)?.trim();
+  if (!prompt) return { success: false, error: "prompt is required" };
+  const priorityRaw = (body.priority as string | undefined) || "normal";
+  const priority: "high" | "normal" | "low" = priorityRaw === "high" || priorityRaw === "low" ? priorityRaw : "normal";
+
+  const data = readPromptQueue();
+  data.prompts.unshift({
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+    prompt,
+    context: (body.context as string | undefined) || undefined,
+    priority,
+    createdAt: new Date().toISOString(),
+    status: "queued",
+  });
+  writePromptQueue(data);
+  return { success: true, count: data.prompts.length };
+}
+
+function actionQueueRemove(body: Record<string, unknown>): Record<string, unknown> {
+  const id = body.id as string | undefined;
+  if (!id) return { success: false, error: "id is required" };
+  const data = readPromptQueue();
+  const before = data.prompts.length;
+  data.prompts = data.prompts.filter(p => p.id !== id);
+  writePromptQueue(data);
+  return { success: data.prompts.length < before };
+}
+
+function actionQueueClearSent(): Record<string, unknown> {
+  const data = readPromptQueue();
+  const before = data.prompts.length;
+  data.prompts = data.prompts.filter(p => p.status !== "sent");
+  writePromptQueue(data);
+  return { success: true, removed: before - data.prompts.length };
+}
+
+function actionQueueMarkSent(body: Record<string, unknown>): Record<string, unknown> {
+  const id = body.id as string | undefined;
+  if (!id) return { success: false, error: "id is required" };
+  const data = readPromptQueue();
+  const entry = data.prompts.find(p => p.id === id);
+  if (!entry) return { success: false, error: "prompt not found" };
+  entry.status = "sent";
+  writePromptQueue(data);
+  return { success: true };
+}
+
+function actionDoctorRepair(body: Record<string, unknown>): Record<string, unknown> {
+  const ids = Array.isArray(body.ids) ? (body.ids as string[]) : undefined;
+  // Network endpoint defaults to *no deletes* — caller must opt-in explicitly.
+  // The CLI defaults the other way (allow=true) because it's an interactive,
+  // local-user operation; the HTTP surface is more permissive than we want.
+  const allowDeletes = body.allow_deletes === true;
+
+  // Defense-in-depth: an empty body must NOT mutate anything. The caller has to
+  // either pass specific `ids` to repair or opt-in with `all: true`. This blocks
+  // the failure mode where a stray POST silently rewrites user sessions.
+  if (ids === undefined && body.all !== true) {
+    return {
+      success: false,
+      error: "Refusing to repair without explicit intent. Pass `ids: [...]` for selected findings or `all: true` to repair every safe finding.",
+      attempted: 0, succeeded: 0, failed: 0, errors: [], perFinding: [],
+    };
+  }
+
+  const report = runDoctor();
+  const result = runDoctorRepair(report, {
+    ids,
+    allowDeletes,
+    fixFile: (p, backup) => {
+      const r = fixFile(p, backup);
+      return { fixed: r.fixed, backupPath: r.backupPath };
+    },
+    repairSession: (p) => {
+      const r = repairSession(p);
+      return { success: r.success, backupPath: r.backupPath };
+    },
+  });
+  return { success: true, ...result };
+}
+
+function actionScaffoldHook(body: Record<string, unknown>): Record<string, unknown> {
+  const templateId = body.template_id as string | undefined;
+  const scope = ((body.scope as string | undefined) || "user") as HookScope;
+  if (!templateId) return { success: false, error: "template_id required" };
+  const tpl = listHookTemplates().find(t => t.id === templateId);
+  if (!tpl) return { success: false, error: `Unknown template: ${templateId}` };
+  try {
+    const entry = addHookEntry(scope, tpl.event, tpl.matcher, tpl.command);
+    return { success: true, entry };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function actionRemoveHook(body: Record<string, unknown>): Record<string, unknown> {
+  const id = body.id as string | undefined;
+  if (!id) return { success: false, error: "id required" };
+  const result = removeHookEntry(id);
+  return { ...result };
+}
+
+function actionSaveProfile(body: Record<string, unknown>): Record<string, unknown> {
+  const name = body.name as string | undefined;
+  if (!name) return { success: false, error: "name required" };
+  try {
+    const r = saveProfile(name, { overwrite: body.overwrite === true });
+    return { success: true, ...r };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function actionSwitchProfile(body: Record<string, unknown>): Record<string, unknown> {
+  const name = body.name as string | undefined;
+  if (!name) return { success: false, error: "name required" };
+  try {
+    const r = switchProfile(name);
+    return { success: true, ...r };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function actionDeleteProfile(body: Record<string, unknown>): Record<string, unknown> {
+  const name = body.name as string | undefined;
+  if (!name) return { success: false, error: "name required" };
+  try {
+    const r = deleteProfile(name);
+    return { success: true, ...r };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function actionUnstick(body: Record<string, unknown>): Record<string, unknown> {
+  const sessionIdInput = body.sessionId as string | undefined;
+  const sessions = listSessions();
+  if (sessions.length === 0) return { success: false, error: "No sessions found" };
+
+  const match = sessionIdInput
+    ? sessions.find(s => s.id === sessionIdInput || s.id.startsWith(sessionIdInput))
+    : [...sessions].sort((a, b) => b.modified.getTime() - a.modified.getTime())[0];
+
+  if (!match) return { success: false, error: "Session not found" };
+
+  const result = unstickSession(match.filePath, match.id, {
+    fixFile: (p, backup) => fixFile(p, backup),
+  });
+
+  return {
+    success: true,
+    sessionId: match.id,
+    oversizedItemsScrubbed: result.oversizedItemsScrubbed,
+    warningStateCleared: result.warningStateCleared,
+    backupPath: result.backupPath,
+    needsConversationRestart: result.needsConversationRestart,
+  };
+}
+
 function actionExtract(body: Record<string, unknown>): Record<string, unknown> {
   const sessionId = body.sessionId as string;
   if (!sessionId) return { success: false, error: "sessionId required" };
@@ -1020,6 +1225,44 @@ function actionPreviewTraces(body: Record<string, unknown>): Record<string, unkn
   return { success: true, ...preview };
 }
 
+function redactStringValue(text: string, patterns: typeof SECRET_PATTERNS): { result: string; count: number } {
+  let count = 0;
+  let result = text;
+  for (const pat of patterns) {
+    pat.regex.lastIndex = 0;
+    const before = result;
+    result = result.replace(pat.regex, "[REDACTED]");
+    if (result !== before) count++;
+  }
+  return { result, count };
+}
+
+function redactInObject(obj: unknown, patterns: typeof SECRET_PATTERNS): { result: unknown; count: number } {
+  let totalCount = 0;
+  if (typeof obj === "string") {
+    const { result, count } = redactStringValue(obj, patterns);
+    return { result, count };
+  }
+  if (Array.isArray(obj)) {
+    const newArr = obj.map(item => {
+      const { result, count } = redactInObject(item, patterns);
+      totalCount += count;
+      return result;
+    });
+    return { result: newArr, count: totalCount };
+  }
+  if (obj && typeof obj === "object") {
+    const newObj: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
+      const { result, count } = redactInObject(value, patterns);
+      totalCount += count;
+      newObj[key] = result;
+    }
+    return { result: newObj, count: totalCount };
+  }
+  return { result: obj, count: 0 };
+}
+
 function actionRedact(body: Record<string, unknown>): Record<string, unknown> {
   const file = body.file as string;
   const lineNum = body.line as number;
@@ -1034,11 +1277,19 @@ function actionRedact(body: Record<string, unknown>): Record<string, unknown> {
   if (lineNum < 1 || lineNum > lines.length) return { success: false, error: "Line out of range" };
   const line = lines[lineNum - 1];
   if (!line.trim()) return { success: false, error: "Empty line" };
-  let redacted = line;
-  let count = 0;
   const patterns = patternType
     ? SECRET_PATTERNS.filter(p => p.type === patternType || p.name === patternType)
     : SECRET_PATTERNS;
+  let parsed: Record<string, unknown>;
+  try { parsed = JSON.parse(line); } catch { parsed = {}; }
+  const { result: redactedObj, count: jsonCount } = redactInObject(parsed, patterns);
+  if (jsonCount > 0) {
+    lines[lineNum - 1] = JSON.stringify(redactedObj);
+    fs.writeFileSync(file, lines.join("\n"), "utf-8");
+    return { success: true, redactedCount: jsonCount, backupPath };
+  }
+  let redacted = line;
+  let count = 0;
   for (const pat of patterns) {
     pat.regex.lastIndex = 0;
     const before = redacted;
@@ -1064,6 +1315,10 @@ function actionRedactAll(): Record<string, unknown> {
   let secretsRedacted = 0;
   const errors: string[] = [];
   for (const [file, findings] of fileGroups) {
+    if (!fs.existsSync(file)) {
+      errors.push(`${file}: file no longer exists`);
+      continue;
+    }
     try {
       const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
       const backupPath = file.replace(".jsonl", `.backup.${timestamp}.jsonl`);
@@ -1076,14 +1331,26 @@ function actionRedactAll(): Record<string, unknown> {
         if (processedLines.has(f.line)) continue;
         processedLines.add(f.line);
         if (f.line < 1 || f.line > lines.length) continue;
-        let line = lines[f.line - 1];
+        const line = lines[f.line - 1];
+        let parsed: Record<string, unknown> | null = null;
+        try { parsed = JSON.parse(line); } catch { /* not valid JSON */ }
+        if (parsed) {
+          const { result: redactedObj, count } = redactInObject(parsed, SECRET_PATTERNS);
+          if (count > 0) {
+            lines[f.line - 1] = JSON.stringify(redactedObj);
+            secretsRedacted += count;
+            modified = true;
+            continue;
+          }
+        }
+        let rawLine = line;
         for (const pat of SECRET_PATTERNS) {
           pat.regex.lastIndex = 0;
-          const before = line;
-          line = line.replace(pat.regex, "[REDACTED]");
-          if (line !== before) { secretsRedacted++; modified = true; }
+          const before = rawLine;
+          rawLine = rawLine.replace(pat.regex, "[REDACTED]");
+          if (rawLine !== before) { secretsRedacted++; modified = true; }
         }
-        lines[f.line - 1] = line;
+        lines[f.line - 1] = rawLine;
       }
       if (modified) {
         fs.writeFileSync(file, lines.join("\n"), "utf-8");
@@ -1293,6 +1560,19 @@ const getRoutes: Record<string, RouteHandler> = {
     const outputCost = (totalOutput / 1_000_000) * 75;
     return { inputTokens: totalInput, outputTokens: totalOutput, totalTokens: totalInput + totalOutput, inputCost, outputCost, totalCost: inputCost + outputCost, sessions: files.length };
   },
+  "/api/queue": () => getPromptQueue(),
+  "/api/usage": (params) => {
+    const days = params?.days ? parseInt(params.days, 10) : undefined;
+    const since = days && days > 0 ? new Date(Date.now() - days * 24 * 60 * 60 * 1000) : undefined;
+    return generateUsageReport({ since }) as unknown as Record<string, unknown>;
+  },
+  "/api/doctor": () => runDoctor() as unknown as Record<string, unknown>,
+  "/api/hooks": () => {
+    const report = listHooks();
+    const validations = validateHooks(report);
+    return { ...report, validations, templates: listHookTemplates() } as unknown as Record<string, unknown>;
+  },
+  "/api/profiles": () => ({ profiles: listProfiles(), active: getActiveProfileName() }),
   "/api/snapshots": () => ({ snapshots: listStorageSnapshots() }),
   "/api/snapshot": (params) => {
     const id = params?.id as string;
@@ -1343,6 +1623,17 @@ const postRoutes: Record<string, PostHandler> = {
   "/api/action/fix": (b) => actionFix(b),
   "/api/action/fix-all": () => actionFixAll(),
   "/api/action/repair": (b) => actionRepair(b),
+  "/api/action/unstick": (b) => actionUnstick(b),
+  "/api/action/queue-add": (b) => actionQueueAdd(b),
+  "/api/action/queue-remove": (b) => actionQueueRemove(b),
+  "/api/action/queue-clear-sent": () => actionQueueClearSent(),
+  "/api/action/queue-mark-sent": (b) => actionQueueMarkSent(b),
+  "/api/action/doctor-repair": (b) => actionDoctorRepair(b),
+  "/api/action/scaffold-hook": (b) => actionScaffoldHook(b),
+  "/api/action/remove-hook": (b) => actionRemoveHook(b),
+  "/api/action/save-profile": (b) => actionSaveProfile(b),
+  "/api/action/switch-profile": (b) => actionSwitchProfile(b),
+  "/api/action/delete-profile": (b) => actionDeleteProfile(b),
   "/api/action/extract": (b) => actionExtract(b),
   "/api/action/retention": (b) => actionRetention(b),
   "/api/action/preview-traces": (b) => actionPreviewTraces(b),
@@ -1469,6 +1760,59 @@ const postRoutes: Record<string, PostHandler> = {
     });
     return { success: true, archived: result.archived.length, skipped: result.skipped.length, totalSize: result.totalSize, dryRun, errors: result.errors };
   },
+  "/api/action/purge-project": (b) => {
+    const projectFilter = b.projectFilter as string | undefined;
+    if (!projectFilter) return { success: false, error: "projectFilter required" };
+
+    const deleteResult = bulkDelete({
+      projectFilter,
+      dryRun: false,
+      includeStarred: true,
+    });
+
+    let dirsRemoved = 0;
+    let dirFreedBytes = 0;
+    const dirErrors: string[] = [];
+
+    try {
+      const projectDirs = fs.readdirSync(PROJECTS_DIR);
+      for (const dir of projectDirs) {
+        if (dir.includes(projectFilter) || projectFilter.includes(dir)) {
+          const dirPath = path.join(PROJECTS_DIR, dir);
+          const stat = fs.statSync(dirPath);
+          if (stat.isDirectory()) {
+            const files = fs.readdirSync(dirPath);
+            for (const file of files) {
+              const filePath = path.join(dirPath, file);
+              try {
+                const fstat = fs.statSync(filePath);
+                dirFreedBytes += fstat.size;
+                fs.unlinkSync(filePath);
+              } catch (e) {
+                dirErrors.push(`${filePath}: ${e}`);
+              }
+            }
+            try {
+              fs.rmdirSync(dirPath);
+              dirsRemoved++;
+            } catch (e) {
+              dirErrors.push(`rmdir ${dirPath}: ${e}`);
+            }
+          }
+        }
+      }
+    } catch (e) {
+      dirErrors.push(`readdir: ${e}`);
+    }
+
+    return {
+      success: true,
+      sessionsDeleted: deleteResult.deleted.length,
+      freedBytes: deleteResult.totalFreed + dirFreedBytes,
+      dirsRemoved,
+      errors: [...deleteResult.errors, ...dirErrors],
+    };
+  },
   "/api/action/delete-files": (b) => {
     const files = b.files as string[];
     if (!files || !Array.isArray(files) || files.length === 0) {
@@ -1558,6 +1902,13 @@ export function createDashboardServer(authToken?: string): http.Server {
     if (req.method === "GET" && pathname === "/") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", ...CORS_HEADERS });
       res.end(html);
+      return;
+    }
+
+    if (req.method === "GET" && (pathname === "/favicon.svg" || pathname === "/favicon.ico" || pathname === "/icon.svg")) {
+      const favicon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs><linearGradient id="cct-fav" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#E27B53"/><stop offset="100%" stop-color="#A8431F"/></linearGradient></defs><rect width="256" height="256" rx="56" ry="56" fill="url(#cct-fav)"/><path d="M 178 84 A 64 64 0 1 0 178 172" fill="none" stroke="#FFF8F2" stroke-width="34" stroke-linecap="round"/><circle cx="178" cy="84" r="9" fill="#7A2F12"/><circle cx="178" cy="172" r="9" fill="#7A2F12"/></svg>`;
+      res.writeHead(200, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=86400", ...CORS_HEADERS });
+      res.end(favicon);
       return;
     }
 

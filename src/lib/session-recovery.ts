@@ -147,6 +147,7 @@ export function listSessions(projectsDir = PROJECTS_DIR, options?: { project?: s
 
       const indexPath = path.join(projPath, "sessions-index.json");
       const indexedIds = new Set<string>();
+      const indexFileExists = fs.existsSync(indexPath);
 
       try {
         const indexData = JSON.parse(fs.readFileSync(indexPath, "utf-8"));
@@ -182,6 +183,9 @@ export function listSessions(projectsDir = PROJECTS_DIR, options?: { project?: s
       try {
         const files = fs.readdirSync(projPath)
           .filter(f => f.endsWith(".jsonl") && !f.includes(".backup."));
+        // Claude Code <=2.0 wrote sessions-index.json; 2.1+ stopped. If the index
+        // file is missing entirely, the JSONLs aren't orphaned — they're just unindexed.
+        // Only flag as 'orphaned' when an index FILE exists but doesn't reference this session.
         for (const file of files) {
           const sessionId = getSessionIdFromPath(file);
           if (indexedIds.has(sessionId)) continue;
@@ -199,7 +203,7 @@ export function listSessions(projectsDir = PROJECTS_DIR, options?: { project?: s
             created: new Date(stat.birthtime),
             modified: new Date(stat.mtime),
             sizeBytes: stat.size,
-            status: status === "healthy" ? "orphaned" : status,
+            status: status === "healthy" && indexFileExists ? "orphaned" : status,
             subagentCount: 0,
           });
         }
@@ -478,6 +482,55 @@ export function extractSessionContent(sessionPath: string): SessionExtract {
   }
 
   return extract;
+}
+
+export interface UnstickResult {
+  sessionId: string;
+  filePath: string;
+  oversizedItemsScrubbed: number;
+  warningStateCleared: string[];
+  backupPath?: string;
+  needsConversationRestart: boolean;
+}
+
+export function unstickSession(
+  sessionPath: string,
+  sessionId: string,
+  options?: { noBackup?: boolean; fixFile?: (p: string, backup: boolean) => { fixed: boolean; issues?: { line: number }[]; backupPath?: string } }
+): UnstickResult {
+  if (!options?.fixFile) {
+    throw new Error("unstickSession requires a fixFile implementation (provide options.fixFile)");
+  }
+
+  const fixResult = options.fixFile(sessionPath, options.noBackup !== true);
+  const itemsRemoved = Array.isArray(fixResult.issues) ? fixResult.issues.length : 0;
+
+  // Per-session warning files cause Claude Code to keep replaying the same error.
+  // Issue #13518 surfaces because this state isn't cleared when the JSONL is repaired.
+  const warningStateCleared: string[] = [];
+  const candidates = [
+    path.join(CLAUDE_DIR, `security_warnings_state_${sessionId}.json`),
+    path.join(CLAUDE_DIR, "session-env", `${sessionId}.json`),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        fs.unlinkSync(candidate);
+        warningStateCleared.push(candidate);
+      }
+    } catch {
+      // best-effort
+    }
+  }
+
+  return {
+    sessionId,
+    filePath: sessionPath,
+    oversizedItemsScrubbed: itemsRemoved,
+    warningStateCleared,
+    backupPath: fixResult.backupPath,
+    needsConversationRestart: fixResult.fixed || warningStateCleared.length > 0,
+  };
 }
 
 export function formatSessionReport(sessions: SessionInfo[]): string {

@@ -5,6 +5,7 @@ export function generateDashboardHTML(): string {
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Claude Code Toolkit</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
 :root {
   --bg: #0a0e14; --bg2: #12171f; --bg3: #1a2030; --bg4: #222d3d;
@@ -59,7 +60,8 @@ html.light .theme-btn .moon { display:none; }
 body { font-family: var(--font); background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
 .header { display: flex; align-items: center; justify-content: space-between; padding: 16px 28px; background: linear-gradient(135deg, var(--bg2) 0%, var(--bg3) 100%); border-bottom: 1px solid var(--border); }
 .logo { display: flex; align-items: center; gap: 12px; }
-.logo-icon { width: 32px; height: 32px; background: linear-gradient(135deg, var(--accent), var(--purple)); border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 700; color: #fff; box-shadow: 0 2px 10px rgba(96,165,250,0.25); }
+.logo-icon { width: 32px; height: 32px; border-radius: 8px; box-shadow: 0 2px 10px rgba(168,67,31,0.28); display: block; }
+.logo-icon svg { width: 100%; height: 100%; display: block; }
 .header-dot { width: 8px; height: 8px; border-radius: 50%; display: none; flex-shrink: 0; }
 .header-dot.visible { display: inline-block; }
 .logo h1 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; }
@@ -85,11 +87,30 @@ body { font-family: var(--font); background: var(--bg); color: var(--text); min-
 .btn-warn:hover { background: var(--yellow-bg); }
 .btn-sm { padding: 4px 10px; font-size: 12px; }
 .btn-icon { padding: 6px 8px; }
-.nav { display: flex; gap: 0; background: var(--bg2); border-bottom: 1px solid var(--border); padding: 0 28px; overflow-x: auto; scrollbar-width: none; }
+.nav { position: relative; display: flex; gap: 4px; background: var(--bg2); border-bottom: 1px solid var(--border); padding: 0 28px; overflow-x: auto; scrollbar-width: none; }
 .nav::-webkit-scrollbar { display: none; }
-.nav-item { padding: 12px 18px; cursor: pointer; font-size: 13px; font-weight: 500; color: var(--text3); border-bottom: 2px solid transparent; transition: var(--transition); white-space: nowrap; user-select: none; }
+.nav-item { padding: 12px 18px; cursor: pointer; font-size: 13px; font-weight: 500; color: var(--text3); border-bottom: 2px solid transparent; transition: var(--transition); white-space: nowrap; user-select: none; display: inline-flex; align-items: center; gap: 6px; }
 .nav-item:hover { color: var(--text2); background: var(--accent-glow); }
 .nav-item.active { color: var(--accent); border-bottom-color: var(--accent); }
+.nav-item.has-active { color: var(--accent); }
+.nav-item.open { color: var(--accent); background: var(--accent-glow); }
+.nav-caret { font-size: 9px; opacity: 0.6; }
+.nav-sep { width: 1px; align-self: stretch; margin: 8px 6px; background: var(--border); flex-shrink: 0; }
+/* Megamenu lives at body root because .nav has overflow-x:auto which would
+   clip an absolutely-positioned child. We use position:fixed; JS sets the
+   top value from the nav bottom edge each time it opens. */
+.nav-mega { position: fixed; left: 0; right: 0; top: 0; background: var(--bg2); border-bottom: 1px solid var(--border); box-shadow: 0 8px 32px rgba(0,0,0,0.25); padding: 16px 28px; z-index: 100; display: none; }
+.nav-mega.open { display: block; }
+.nav-mega-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px; max-width: 1280px; margin: 0 auto; }
+.nav-mega-item { padding: 10px 12px; border-radius: var(--radius-sm); cursor: pointer; transition: var(--transition); display: flex; align-items: flex-start; gap: 10px; border: 1px solid transparent; }
+.nav-mega-item:hover { background: var(--bg3); border-color: var(--border-light); }
+.nav-mega-item.active { background: var(--accent-glow); border-color: var(--accent); }
+.nav-mega-icon { font-size: 16px; line-height: 1; flex-shrink: 0; margin-top: 1px; }
+.nav-mega-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.nav-mega-label { font-size: 13px; font-weight: 600; color: var(--text); }
+.nav-mega-sub { font-size: 11px; color: var(--text3); line-height: 1.3; }
+.nav-mega-backdrop { position: fixed; inset: 0; z-index: 99; display: none; }
+.nav-mega-backdrop.open { display: block; }
 .nav-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 8px; font-size: 10px; font-weight: 700; margin-left: 6px; line-height: 1; }
 .nav-badge-red { background: var(--red); color: #fff; }
 .nav-badge-yellow { background: var(--yellow); color: #000; }
@@ -315,9 +336,9 @@ table tbody tr:hover td { background: var(--accent-glow); }
 <div class="spark-tooltip" id="sparkTip" style="display:none"><span class="st-date" id="stDate"></span><span class="st-val" id="stVal"></span></div>
 <div class="header">
   <div class="logo">
-    <div class="logo-icon">C</div>
+    <div class="logo-icon" aria-label="Claude Code Toolkit logo"><svg viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="cct-bg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#E27B53"/><stop offset="100%" stop-color="#A8431F"/></linearGradient></defs><rect width="256" height="256" rx="56" ry="56" fill="url(#cct-bg)"/><path d="M 178 84 A 64 64 0 1 0 178 172" fill="none" stroke="#FFF8F2" stroke-width="34" stroke-linecap="round"/><circle cx="178" cy="84" r="9" fill="#7A2F12"/><circle cx="178" cy="172" r="9" fill="#7A2F12"/></svg></div>
     <span class="header-dot" id="headerDot"></span>
-    <h1>Claude Code Toolkit <span>v1.2.0</span></h1>
+    <h1>Claude Code Toolkit <span>v2.0.0</span></h1>
   </div>
   <div class="header-stats" id="headerStats" style="display:flex;gap:16px;align-items:center;margin-left:24px;padding-left:24px;border-left:1px solid var(--border)">
     <div class="hstat" style="text-align:center" title="Total sessions"><div style="font-size:16px;font-weight:700;color:var(--accent)" id="hsSessions">-</div><div style="font-size:9px;color:var(--text3);text-transform:uppercase">Sessions</div></div>
@@ -346,22 +367,17 @@ table tbody tr:hover td { background: var(--accent-glow); }
 </div>
 <div class="nav" id="nav">
   <div class="nav-item active" data-tab="overview">Overview</div>
-  <div class="nav-item" data-tab="search">🔍 Search</div>
-  <div class="nav-item" data-tab="bookmarks">⭐ Starred</div>
-  <div class="nav-item" data-tab="storage">Storage</div>
-  <div class="nav-item" data-tab="sessions">Sessions</div>
-  <div class="nav-item" data-tab="security">Security</div>
-  <div class="nav-item" data-tab="traces">Traces</div>
-  <div class="nav-item" data-tab="mcp">MCP</div>
-  <div class="nav-item" data-tab="logs">Logs</div>
-  <div class="nav-item" data-tab="config">Config</div>
-  <div class="nav-item" data-tab="analytics">Analytics</div>
-  <div class="nav-item" data-tab="backups">Backups</div>
-  <div class="nav-item" data-tab="context">Context</div>
-  <div class="nav-item" data-tab="maintenance">Maintenance</div>
-  <div class="nav-item" data-tab="snapshots">Snapshots</div>
+  <div class="nav-item" data-group="health">🩺 Health<span class="nav-caret">▾</span></div>
+  <div class="nav-item" data-group="sessions">📂 Sessions<span class="nav-caret">▾</span></div>
+  <div class="nav-item" data-group="storage">💾 Storage<span class="nav-caret">▾</span></div>
+  <div class="nav-item" data-group="security">🔒 Security<span class="nav-caret">▾</span></div>
+  <div class="nav-item" data-group="configure">⚙ Configure<span class="nav-caret">▾</span></div>
+  <div class="nav-item" data-group="insights">📊 Insights<span class="nav-caret">▾</span></div>
+  <div class="nav-item" data-tab="queue">📬 Queue</div>
   <div class="nav-item" data-tab="about">About</div>
 </div>
+<div class="nav-mega-backdrop" id="navBackdrop"></div>
+<div class="nav-mega" id="navMega"></div>
 <div class="content">
   <div class="section active" id="sec-overview"><div class="loading"><div class="spinner"></div><div>Loading overview...</div></div></div>
   <div class="section" id="sec-storage"><div class="loading"><div class="spinner"></div><div>Loading...</div></div></div>
@@ -391,10 +407,15 @@ table tbody tr:hover td { background: var(--accent-glow); }
   <div class="section" id="sec-about"><div class="loading"><div class="spinner"></div><div>Loading...</div></div></div>
   <div class="section" id="sec-search"><div class="loading"><div class="spinner"></div><div>Searching...</div></div></div>
   <div class="section" id="sec-bookmarks"><div class="loading"><div class="spinner"></div><div>Loading bookmarks...</div></div></div>
+  <div class="section" id="sec-queue"><div class="loading"><div class="spinner"></div><div>Loading prompt queue...</div></div></div>
+  <div class="section" id="sec-usage"><div class="loading"><div class="spinner"></div><div>Crunching token records...</div></div></div>
+  <div class="section" id="sec-doctor"><div class="loading"><div class="spinner"></div><div>Running diagnostics...</div></div></div>
+  <div class="section" id="sec-hooks"><div class="loading"><div class="spinner"></div><div>Reading hooks...</div></div></div>
+  <div class="section" id="sec-profiles"><div class="loading"><div class="spinner"></div><div>Loading profiles...</div></div></div>
 </div>
 <div class="footer">
   <div class="footer-inner">
-    <span>Claude Code Toolkit v1.2.0 &mdash; MIT License</span>
+    <span>Claude Code Toolkit v2.0.0 &mdash; MIT License</span>
     <div class="footer-links">
       <a href="https://github.com/asifkibria/claude-code-toolkit" target="_blank">GitHub</a>
       <a href="https://github.com/asifkibria/claude-code-toolkit/issues" target="_blank">Issues</a>
@@ -735,22 +756,174 @@ function toggleTheme() {
 })();
 
 let currentTab = 'overview';
-const tabOrder=['overview','search','bookmarks','storage','sessions','security','traces','mcp','logs','config','analytics','backups','context','maintenance','snapshots','about'];
-$('#nav').addEventListener('click', e => {
-  const t = e.target.dataset?.tab; if(!t) return;
-  $$('.nav-item').forEach(n=>n.classList.remove('active'));
-  e.target.classList.add('active');
+const tabOrder=['overview','doctor','usage','sessions','search','bookmarks','storage','backups','snapshots','maintenance','security','traces','hooks','profiles','mcp','config','analytics','context','logs','queue','about'];
+
+// Megamenu groupings — each tab belongs to exactly one group. The group
+// trigger highlights when the active tab lives inside it.
+const NAV_GROUPS = {
+  health: {
+    label: 'Health',
+    items: [
+      { tab: 'doctor',      icon: '🩺', label: 'Doctor',      sub: 'Diagnose corruption, oversized, orphans' },
+      { tab: 'usage',       icon: '💸', label: 'Usage',       sub: 'Real token cost + burn-rate' },
+      { tab: 'maintenance', icon: '🛠',  label: 'Maintenance', sub: 'Cleanup actions' },
+    ],
+  },
+  sessions: {
+    label: 'Sessions',
+    items: [
+      { tab: 'sessions',  icon: '💬', label: 'Sessions',  sub: 'Browse, fix, unstick, audit' },
+      { tab: 'search',    icon: '🔍', label: 'Search',    sub: 'Full-text across history' },
+      { tab: 'bookmarks', icon: '⭐', label: 'Starred',   sub: 'Bookmarked sessions' },
+    ],
+  },
+  storage: {
+    label: 'Storage',
+    items: [
+      { tab: 'storage',   icon: '📦', label: 'Storage',   sub: 'Disk usage by category' },
+      { tab: 'backups',   icon: '💾', label: 'Backups',   sub: 'Restore from JSONL backups' },
+      { tab: 'snapshots', icon: '📸', label: 'Snapshots', sub: 'Storage usage over time' },
+    ],
+  },
+  security: {
+    label: 'Security',
+    items: [
+      { tab: 'security', icon: '🔐', label: 'Security', sub: 'Secret + PII scan' },
+      { tab: 'traces',   icon: '👁',  label: 'Traces',   sub: 'On-disk trace inventory' },
+    ],
+  },
+  configure: {
+    label: 'Configure',
+    items: [
+      { tab: 'hooks',    icon: '⚙',  label: 'Hooks',    sub: 'Lifecycle hook templates' },
+      { tab: 'profiles', icon: '👤', label: 'Profiles', sub: 'Multi-account switcher' },
+      { tab: 'mcp',      icon: '🔌', label: 'MCP',      sub: 'Server status + tools' },
+      { tab: 'config',   icon: '📝', label: 'Config',   sub: 'settings.json editor' },
+    ],
+  },
+  insights: {
+    label: 'Insights',
+    items: [
+      { tab: 'analytics', icon: '📈', label: 'Analytics', sub: 'Usage trends' },
+      { tab: 'context',   icon: '🧠', label: 'Context',   sub: 'Per-session token estimate' },
+      { tab: 'logs',      icon: '📋', label: 'Logs',      sub: 'Debug log viewer' },
+    ],
+  },
+};
+
+function tabToGroup(tab) {
+  for (const [groupId, group] of Object.entries(NAV_GROUPS)) {
+    if (group.items.some(i => i.tab === tab)) return groupId;
+  }
+  return null;
+}
+
+function closeMega() {
+  $('#navMega')?.classList.remove('open');
+  $('#navBackdrop')?.classList.remove('open');
+  $$('.nav-item.open').forEach(n => n.classList.remove('open'));
+}
+
+function openMega(groupId, triggerEl) {
+  const group = NAV_GROUPS[groupId];
+  if (!group) return;
+  const mega = $('#navMega');
+  const nav = $('#nav');
+  if (!mega || !nav) return;
+
+  // Build DOM with createElement / textContent to avoid any innerHTML risk —
+  // even though NAV_GROUPS is a hardcoded constant, this stays safe by
+  // construction if we ever templatize it.
+  while (mega.firstChild) mega.removeChild(mega.firstChild);
+  const grid = document.createElement('div');
+  grid.className = 'nav-mega-grid';
+  for (const item of group.items) {
+    const row = document.createElement('div');
+    row.className = 'nav-mega-item' + (item.tab === currentTab ? ' active' : '');
+    row.dataset.tab = item.tab;
+    const icon = document.createElement('span');
+    icon.className = 'nav-mega-icon';
+    icon.textContent = item.icon;
+    const text = document.createElement('span');
+    text.className = 'nav-mega-text';
+    const lbl = document.createElement('span');
+    lbl.className = 'nav-mega-label';
+    lbl.textContent = item.label;
+    const sub = document.createElement('span');
+    sub.className = 'nav-mega-sub';
+    sub.textContent = item.sub;
+    text.appendChild(lbl);
+    text.appendChild(sub);
+    row.appendChild(icon);
+    row.appendChild(text);
+    grid.appendChild(row);
+  }
+  mega.appendChild(grid);
+
+  // Position the panel directly under the nav strip (panel is position:fixed
+  // outside .nav so it can't be clipped by the nav's overflow-x).
+  const navBottom = nav.getBoundingClientRect().bottom;
+  mega.style.top = navBottom + 'px';
+
+  mega.classList.add('open');
+  $('#navBackdrop')?.classList.add('open');
+  $$('.nav-item.open').forEach(n => n.classList.remove('open'));
+  triggerEl?.classList.add('open');
+}
+
+function highlightActiveGroup(tab) {
+  $$('.nav-item').forEach(n => n.classList.remove('has-active', 'active'));
+  const groupId = tabToGroup(tab);
+  if (groupId) {
+    const trigger = document.querySelector('.nav-item[data-group="' + groupId + '"]');
+    trigger?.classList.add('has-active');
+  } else {
+    const direct = document.querySelector('.nav-item[data-tab="' + tab + '"]');
+    direct?.classList.add('active');
+  }
+}
+
+function handleNavClick(e) {
+  const target = e.target.closest('.nav-item, .nav-mega-item');
+  if (!target) return;
+
+  // Group trigger (top-level) → toggle dropdown
+  const groupId = target.dataset?.group;
+  if (groupId) {
+    if (target.classList.contains('open')) closeMega();
+    else openMega(groupId, target);
+    return;
+  }
+
+  // Tab item (top-level direct or inside dropdown) → switch tab
+  const t = target.dataset?.tab;
+  if (!t) return;
+  closeMega();
+  highlightActiveGroup(t);
   $$('.section').forEach(s=>s.classList.remove('active'));
   $('#sec-'+t).classList.add('active');
   currentTab = t;
   loadTab(t);
   window.scrollTo({top:0,behavior:'smooth'});
+}
+$('#nav').addEventListener('click', handleNavClick);
+// Megamenu lives outside #nav (so the parent's overflow-x doesn't clip it).
+// Wire its clicks to the same handler.
+$('#navMega').addEventListener('click', handleNavClick);
+$('#navBackdrop').addEventListener('click', closeMega);
+// Reposition open panel on viewport resize (window or DPR change).
+window.addEventListener('resize', () => {
+  const mega = $('#navMega');
+  const nav = $('#nav');
+  if (mega?.classList.contains('open') && nav) {
+    mega.style.top = nav.getBoundingClientRect().bottom + 'px';
+  }
 });
 document.addEventListener('keydown', e => {
   if(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA') return;
   const kbdHelp=$('#kbdHelp');
   if(kbdHelp.classList.contains('active')) { kbdHelp.classList.remove('active'); return; }
-  if(e.key==='Escape') { closeModal(); hideProgress(); return; }
+  if(e.key==='Escape') { closeMega(); closeModal(); hideProgress(); return; }
   if(e.key==='?'&&!e.metaKey&&!e.ctrlKey) { kbdHelp.classList.add('active'); return; }
   if(e.key.toLowerCase()==='r'&&!e.metaKey&&!e.ctrlKey) { refreshCurrent(); return; }
   const num=e.key==='0'?10:parseInt(e.key,10);
@@ -911,12 +1084,27 @@ async function loadBookmarks() {
   }
 
   h += '<h3 style="margin-top:32px">Bulk Operations</h3>';
-  h += '<div class="action-bar">';
-  h += '<button class="btn" onclick="bulkExportDialog()">Bulk Export</button>';
-  h += '<button class="btn btn-warn" onclick="bulkArchiveDialog()">Bulk Archive</button>';
-  h += '<button class="btn btn-danger" onclick="bulkDeleteDialog()">Bulk Delete</button>';
+  h += '<div class="card" style="padding:16px">';
+  const bulkProjects = getUniqueProjects(sessionsData || allSessions || []);
+  h += '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px">';
+  h += '<label style="font-size:13px;font-weight:600;color:var(--text2)">Target:</label>';
+  h += '<select id="bulkProjectSelect" style="padding:8px 12px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:13px;min-width:240px;cursor:pointer">';
+  h += '<option value="">All Projects</option>';
+  bulkProjects.forEach(p => {
+    h += '<option value="' + esc(p.fullPath ? p.fullPath.replace(/\\//g, '-').replace(/^-/, '-') : p.name) + '">' + esc(p.name) + ' (' + p.count + ' sessions)</option>';
+  });
+  h += '</select>';
+  h += '<label style="font-size:13px;font-weight:600;color:var(--text2);margin-left:8px">Days inactive:</label>';
+  h += '<input type="number" id="bulkDaysInput" value="30" min="0" style="width:70px;padding:8px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:13px">';
   h += '</div>';
-  h += '<p style="color:var(--text3);font-size:12px;margin-top:8px">Note: Starred sessions are protected from bulk delete and archive operations.</p>';
+  h += '<div class="action-bar">';
+  h += '<button class="btn" onclick="bulkExportDialog()">Export</button>';
+  h += '<button class="btn btn-primary" onclick="bulkArchiveDialog()">Archive</button>';
+  h += '<button class="btn btn-warn" onclick="bulkDeleteDialog()">Delete Sessions</button>';
+  h += '<button class="btn btn-danger" onclick="bulkPurgeDialog()">Purge Project</button>';
+  h += '</div>';
+  h += '<p style="color:var(--text3);font-size:12px;margin-top:8px">Starred sessions are protected from bulk delete and archive. Purge removes the entire project directory.</p>';
+  h += '</div>';
 
   set(el, h);
   staggerCards(el);
@@ -955,26 +1143,33 @@ async function exportSessionHtml(sessionId) {
   else toast('Failed to export', 'error');
 }
 
+function getBulkParams() {
+  const projEl = document.getElementById('bulkProjectSelect');
+  const daysEl = document.getElementById('bulkDaysInput');
+  const projectFilter = projEl ? projEl.value : '';
+  const days = daysEl ? parseInt(daysEl.value) || 0 : 0;
+  return { projectFilter: projectFilter || undefined, days };
+}
+
 async function bulkExportDialog() {
-  const projectFilter = prompt('Filter by project name (leave empty for all):');
+  const { projectFilter } = getBulkParams();
   showProgress('Exporting sessions...');
-  const r = await post('action/bulk-export', { projectFilter: projectFilter || undefined, format: 'html' });
+  const r = await post('action/bulk-export', { projectFilter, format: 'html' });
   hideProgress();
   if (r?.success) { toast('Exported ' + r.exported + ' sessions', 'success'); }
   else toast('Export failed', 'error');
 }
 
 async function bulkArchiveDialog() {
-  const days = prompt('Archive sessions inactive for how many days?', '30');
-  if (!days) return;
-  const projectFilter = prompt('Filter by project name (leave empty for all):');
-  const dryRun = confirm('Preview first? Click OK for dry run, Cancel to archive now.');
+  const { projectFilter, days } = getBulkParams();
+  const label = projectFilter ? projectFilter.replace(/^-/, '/').replace(/-/g, '/') : 'all projects';
+  const dryRun = confirm('Preview first?\\n\\nTarget: ' + label + '\\nDays inactive: ' + (days || 'any') + '\\n\\nOK = dry run, Cancel = archive now');
   showProgress('Archiving sessions...');
-  const r = await post('action/bulk-archive', { days: parseInt(days), projectFilter: projectFilter || undefined, dryRun });
+  const r = await post('action/bulk-archive', { days, projectFilter, dryRun });
   hideProgress();
   if (r?.success) {
     if (r.dryRun) {
-      toast('Would archive ' + r.archived + ' sessions (' + r.skipped + ' skipped). Run without dry-run to execute.', 'info');
+      toast('Would archive ' + r.archived + ' sessions (' + r.skipped + ' skipped). Run again without preview to execute.', 'info');
     } else {
       toast('Archived ' + r.archived + ' sessions', 'success');
     }
@@ -983,12 +1178,11 @@ async function bulkArchiveDialog() {
 }
 
 async function bulkDeleteDialog() {
-  const days = prompt('Delete sessions inactive for how many days?', '60');
-  if (!days) return;
-  const projectFilter = prompt('Filter by project name (leave empty for all):');
-  const dryRun = confirm('Preview first? Click OK for dry run, Cancel to delete now.');
+  const { projectFilter, days } = getBulkParams();
+  const label = projectFilter ? projectFilter.replace(/^-/, '/').replace(/-/g, '/') : 'all projects';
+  const dryRun = confirm('Preview first?\\n\\nTarget: ' + label + '\\nDays inactive: ' + (days || 'any') + '\\n\\nOK = dry run, Cancel = delete now');
   showProgress('Processing...');
-  const r = await post('action/bulk-delete', { days: parseInt(days), projectFilter: projectFilter || undefined, dryRun });
+  const r = await post('action/bulk-delete', { days, projectFilter, dryRun });
   hideProgress();
   if (r?.success) {
     if (r.dryRun) {
@@ -999,6 +1193,21 @@ async function bulkDeleteDialog() {
     loaded['sessions'] = false;
     loaded['bookmarks'] = false;
   } else toast('Delete failed', 'error');
+}
+
+async function bulkPurgeDialog() {
+  const { projectFilter } = getBulkParams();
+  if (!projectFilter) { toast('Select a specific project to purge', 'error'); return; }
+  const projName = projectFilter.replace(/^-/, '/').replace(/-/g, '/');
+  if (!confirm('PERMANENTLY delete ALL files for project:\\n\\n' + projName + '\\n\\nThis removes the entire project directory. This cannot be undone.\\n\\nContinue?')) return;
+  showProgress('Purging project...');
+  const r = await post('action/purge-project', { projectFilter });
+  hideProgress();
+  if (r?.success) {
+    toast('Purged: ' + r.sessionsDeleted + ' sessions, ' + r.dirsRemoved + ' dirs removed (' + fmtB(r.freedBytes) + ' freed)', 'success');
+    loaded['sessions'] = false; loaded['bookmarks'] = false; loaded['storage'] = false;
+    loadTab('bookmarks');
+  } else toast('Purge failed: ' + (r?.error || 'unknown'), 'error');
 }
 
 function filterByTag(tag) {
@@ -1023,8 +1232,103 @@ function sparklineSvg(data,width,height,color) {
 }
 
 
+function renderFixItNow(alertsResp, ov, issueCount, secretsCount, corruptCount) {
+  const alerts = (alertsResp && alertsResp.alerts) || [];
+  // Build a one-click actions list — each item knows what command to run.
+  const cards = [];
+
+  if (issueCount > 0) {
+    cards.push({
+      sev: 'critical',
+      title: 'Oversized images / PDFs',
+      msg: issueCount + ' problematic item(s) across your conversations.',
+      btn: 'Fix All',
+      cmd: 'doFixAll()',
+    });
+  }
+
+  // If any "stuck"-style alert is present, surface unstick prominently.
+  const stuckAlert = alerts.find(a => /oversized session|too large|pdf/i.test((a.title || '') + ' ' + (a.message || '')));
+  if (stuckAlert) {
+    cards.push({
+      sev: 'critical',
+      title: 'Session may be wedged on PDF/Image errors',
+      msg: stuckAlert.message || 'Run unstick to scrub oversized content + clear stuck-error state.',
+      btn: 'Unstick Latest',
+      cmd: 'doUnstick()',
+    });
+  }
+
+  if (corruptCount > 0) {
+    cards.push({
+      sev: 'high',
+      title: corruptCount + ' corrupted session(s)',
+      msg: 'Repair will remove invalid lines (with a backup).',
+      btn: 'Open Sessions',
+      cmd: "switchTab('sessions')",
+    });
+  }
+
+  if (secretsCount > 0) {
+    cards.push({
+      sev: 'critical',
+      title: secretsCount + ' leaked secret(s) detected',
+      msg: 'Redact-all will replace each match with [REDACTED].',
+      btn: 'Redact All',
+      cmd: 'doRedactAll()',
+    });
+  }
+
+  // Carry forward any other actionable alerts the alerts endpoint flagged.
+  for (const a of alerts) {
+    if (!a.actionable) continue;
+    if (cards.length >= 6) break;
+    if (cards.some(c => c.title === a.title)) continue;
+    const cmd = inferAlertCommand(a);
+    cards.push({
+      sev: a.severity,
+      title: a.title,
+      msg: a.message,
+      btn: cmd.label,
+      cmd: cmd.cmd,
+    });
+  }
+
+  if (cards.length === 0) {
+    return '<div class="card mt" style="border-color:var(--green);background:var(--green-bg)"><h3 style="color:var(--green);margin-bottom:4px">&#10004; All clear</h3><div class="sub">No issues to act on right now.</div></div>';
+  }
+
+  const sevColor = (s) => s === 'critical' ? 'var(--red)' : s === 'high' ? 'var(--orange)' : s === 'warning' ? 'var(--yellow)' : 'var(--accent)';
+  const sevBg = (s) => s === 'critical' ? 'var(--red-bg)' : s === 'high' ? 'var(--orange-bg)' : s === 'warning' ? 'var(--yellow-bg)' : 'var(--accent-glow)';
+
+  let h = '<div class="card mt" style="padding:18px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h3 style="margin:0">Fix It Now</h3><div class="sub" style="font-size:11px">Top ' + cards.length + ' actionable item(s)</div></div>';
+  h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px">';
+  for (const c of cards) {
+    h += '<div style="border:1px solid ' + sevColor(c.sev) + ';background:' + sevBg(c.sev) + ';border-radius:var(--radius-sm);padding:12px;display:flex;flex-direction:column;justify-content:space-between;gap:8px">';
+    h += '<div><div style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;font-weight:700;color:' + sevColor(c.sev) + ';margin-bottom:4px">' + esc(c.sev) + '</div>';
+    h += '<div style="font-weight:600;margin-bottom:4px;font-size:13px">' + esc(c.title) + '</div>';
+    h += '<div class="sub" style="font-size:12px">' + esc(c.msg || '') + '</div></div>';
+    h += '<button class="btn btn-sm btn-primary" style="align-self:flex-start" onclick="' + c.cmd + '">' + esc(c.btn) + '</button>';
+    h += '</div>';
+  }
+  h += '</div></div>';
+  return h;
+}
+
+function inferAlertCommand(a) {
+  const action = (a.action || '').toLowerCase();
+  if (action.includes('cct fix')) return { label: 'Fix All', cmd: 'doFixAll()' };
+  if (action.includes('cct unstick')) return { label: 'Unstick', cmd: 'doUnstick()' };
+  if (action.includes('cct retention')) return { label: 'Open Maintenance', cmd: "switchTab('maintenance')" };
+  if (action.includes('cct archive')) return { label: 'Archive', cmd: "switchTab('maintenance')" };
+  if (action.includes('cct clean')) return { label: 'Clean Preview', cmd: 'doCleanPreview()' };
+  if ((a.category || '') === 'security') return { label: 'Open Security', cmd: "switchTab('security')" };
+  if ((a.category || '') === 'mcp') return { label: 'Open MCP', cmd: "switchTab('mcp')" };
+  return { label: 'Investigate', cmd: "switchTab('logs')" };
+}
+
 async function loadOverview() {
-  const [ov, stor, sess, sec, tr] = await Promise.all([api('overview'), api('storage'), api('sessions'), api('security'), api('traces')]);
+  const [ov, stor, sess, sec, tr, alertsResp] = await Promise.all([api('overview'), api('storage'), api('sessions'), api('security'), api('traces'), api('alerts')]);
   const el = $('#sec-overview');
   if (!ov && !stor) { set(el, emptyState('&#128270;', 'Could not load data', 'Unable to fetch overview. Check that the .claude directory exists.', 'Retry', 'refreshCurrent()')); return; }
   const sz = stor?.totalSize || 0, sc = sess?.length || 0, hc = sess?.filter(s => s.status === 'healthy').length || 0;
@@ -1046,9 +1350,11 @@ async function loadOverview() {
   let h = '<h2>Overview</h2>';
   h += '<div class="action-bar">';
   if (ic > 0) h += '<button class="btn btn-primary" onclick="doFixAll()">Fix All Issues (' + ic + ')</button>';
+  h += '<button class="btn btn-warn" onclick="doUnstick()" title="Unstick the most recent session (issue #13518)">Unstick Latest Session</button>';
   h += '<button class="btn" onclick="doCleanPreview()">Clean Directory</button>';
   if (ov?.maintenanceActions > 0) h += '<button class="btn btn-warn" onclick="switchTab(\\'maintenance\\')">Maintenance (' + ov.maintenanceActions + ')</button>';
   h += '</div>';
+  h += renderFixItNow(alertsResp, ov, ic, sf, cc);
   h += '<div class="grid">';
   h += '<div class="card card-glow" style="grid-row:span 2;display:flex;flex-direction:column;align-items:center;justify-content:center">' + healthRing(healthPct, hColor) + '<div class="sub" style="margin-top:4px;text-align:center">' + (problems === 0 ? 'All systems healthy' : problems + ' issue(s)') + '</div></div>';
   h += '<div class="card clickable-card" onclick="switchTab(\\'storage\\')"><div class="stat-icon">&#128230;</div><h3>Storage</h3><div class="value">' + fmtB(sz) + '</div><div class="sub">.claude directory</div></div>';
@@ -1147,6 +1453,7 @@ function renderSessionTable() {
     const projDisplay = '<div class="project-cell" style="max-width:280px"><span class="project-name" style="font-weight:600;color:var(--accent)">' + esc(proj.name) + '</span>' + (proj.fullPath ? '<span class="project-path" style="display:block;font-size:10px;color:var(--text3);word-break:break-all;margin-top:2px" title="' + esc(proj.fullPath) + '">' + esc(proj.fullPath) + '</span>' : '') + '</div>';
     let acts = '';
     if (s.status === 'corrupted') acts += '<button class="btn btn-sm btn-danger" onclick="doRepair(\\''+esc(s.id)+'\\')">Repair</button> ';
+    acts += '<button class="btn btn-sm btn-warn" onclick="doUnstick(\\''+esc(s.id)+'\\')" title="Scrub oversized content + clear stuck-error state (#13518)">Unstick</button> ';
     acts += '<button class="btn btn-sm" onclick="doExtract(\\''+esc(s.id)+'\\')">Extract</button> ';
     acts += '<button class="btn btn-sm btn-primary" onclick="doAudit(\\''+esc(s.id)+'\\')">Audit</button>';
     const starIcon = '<span class="star-icon" style="cursor:pointer;font-size:18px;opacity:0.3" onclick="toggleStar(event,\\''+esc(s.id)+'\\')">☆</span>';
@@ -1196,18 +1503,115 @@ async function toggleStar(event, sessionId) {
     toast('Failed to update star', 'error');
   }
 }
+function getUniqueProjects(sessions) {
+  const projMap = {};
+  sessions.forEach(s => {
+    const p = parseProjectPath(s.projectPath || s.project);
+    const key = p.fullPath || p.name;
+    if (!projMap[key]) projMap[key] = { name: p.name, fullPath: p.fullPath, count: 0, totalSize: 0 };
+    projMap[key].count++;
+    projMap[key].totalSize += (s.sizeBytes || 0);
+  });
+  return Object.values(projMap).sort((a, b) => b.count - a.count);
+}
+
+let selectedProjectFilter = '';
+
+function filterSessionsByProject(val) {
+  selectedProjectFilter = val;
+  const el = $('#sessionTableBody');
+  if (!el) return;
+  const rows = el.querySelectorAll('tr[data-sid]');
+  rows.forEach(r => {
+    const proj = (r.getAttribute('data-proj') || '').toLowerCase();
+    if (!val || proj.includes(val.toLowerCase())) r.style.display = '';
+    else r.style.display = 'none';
+  });
+  const bar = $('#projectActionBar');
+  if (bar) bar.style.display = val ? 'flex' : 'none';
+  const label = $('#selectedProjectLabel');
+  if (label) label.textContent = val ? val.replace(/^-/, '/').replace(/-/g, '/') : '';
+}
+
+async function purgeProject() {
+  const pf = selectedProjectFilter;
+  if (!pf) { toast('Select a project first', 'error'); return; }
+  const projName = pf.replace(/^-/, '/').replace(/-/g, '/');
+  if (!confirm('PERMANENTLY delete ALL sessions and files for project:\\n\\n' + projName + '\\n\\nThis removes the entire project directory from ~/.claude/projects/. Backups will be created first.\\n\\nContinue?')) return;
+  showProgress('Purging project...');
+  const r = await post('action/purge-project', { projectFilter: pf });
+  hideProgress();
+  if (r?.success) {
+    toast('Purged project: ' + r.sessionsDeleted + ' sessions, ' + r.dirsRemoved + ' dirs removed (' + fmtB(r.freedBytes) + ' freed)', 'success');
+    selectedProjectFilter = '';
+    loaded['sessions'] = false; loaded['bookmarks'] = false; loaded['storage'] = false;
+    loadTab('sessions');
+  } else toast('Purge failed: ' + (r?.error || 'unknown'), 'error');
+}
+
+async function deleteProjectSessions() {
+  const pf = selectedProjectFilter;
+  if (!pf) { toast('Select a project first', 'error'); return; }
+  const projName = pf.replace(/^-/, '/').replace(/-/g, '/');
+  if (!confirm('Delete all session files for project:\\n\\n' + projName + '\\n\\nBackups will be created. Starred sessions are protected.\\n\\nContinue?')) return;
+  showProgress('Deleting sessions...');
+  const r = await post('action/bulk-delete', { projectFilter: pf, dryRun: false });
+  hideProgress();
+  if (r?.success) {
+    toast('Deleted ' + r.deleted + ' sessions (' + r.skipped + ' skipped)', 'success');
+    loaded['sessions'] = false; loaded['bookmarks'] = false;
+    loadTab('sessions');
+  } else toast('Delete failed', 'error');
+}
+
+async function archiveProjectSessions() {
+  const pf = selectedProjectFilter;
+  if (!pf) { toast('Select a project first', 'error'); return; }
+  const projName = pf.replace(/^-/, '/').replace(/-/g, '/');
+  if (!confirm('Archive all sessions for project:\\n\\n' + projName + '\\n\\nSessions will be moved to ~/.claude/archive/. Starred sessions are protected.\\n\\nContinue?')) return;
+  showProgress('Archiving sessions...');
+  const r = await post('action/bulk-archive', { projectFilter: pf, dryRun: false });
+  hideProgress();
+  if (r?.success) {
+    toast('Archived ' + r.archived + ' sessions', 'success');
+    loaded['sessions'] = false; loaded['bookmarks'] = false;
+    loadTab('sessions');
+  } else toast('Archive failed', 'error');
+}
+
 async function loadSessions() {
   const d = await api('sessions');
   const el = $('#sec-sessions');
   if (!d || !d.length) { set(el, emptyState('&#128172;', 'No sessions found', 'No Claude Code session files were found in the .claude directory.', 'Refresh', 'refreshCurrent()')); return; }
   allSessions = d;
   const sm = { healthy: 0, corrupted: 0, empty: 0, orphaned: 0 }; d.forEach(s => { sm[s.status] = (sm[s.status] || 0) + 1; });
+  const projects = getUniqueProjects(d);
   let h = '<h2>Sessions (' + d.length + ')</h2>';
   h += '<div class="grid"><div class="card"><div class="stat-icon">&#9989;</div><h3>Healthy</h3><div class="value c-green">' + sm.healthy + '</div></div>';
   h += '<div class="card"><div class="stat-icon">&#9888;</div><h3>Corrupted</h3><div class="value c-red">' + sm.corrupted + '</div></div>';
   h += '<div class="card"><div class="stat-icon">&#128196;</div><h3>Empty</h3><div class="value c-yellow">' + sm.empty + '</div></div>';
   h += '<div class="card"><div class="stat-icon">&#128279;</div><h3>Orphaned</h3><div class="value c-orange">' + sm.orphaned + '</div></div></div>';
-  h += '<div class="search-bar"><input type="text" class="search-input" placeholder="Search sessions by ID, project, or status..." oninput="filterSessions(this.value)"></div>';
+
+  h += '<div class="card mt" style="padding:16px">';
+  h += '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">';
+  h += '<input type="text" class="search-input" style="flex:1;min-width:200px" placeholder="Search sessions by ID, project, or status..." oninput="filterSessions(this.value)">';
+  h += '<select id="projectSelect" style="padding:8px 12px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:13px;min-width:220px;cursor:pointer" onchange="filterSessionsByProject(this.value)">';
+  h += '<option value="">All Projects (' + projects.length + ')</option>';
+  projects.forEach(p => {
+    h += '<option value="' + esc(p.fullPath ? p.fullPath.replace(/\\//g, '-').replace(/^-/, '-') : p.name) + '">' + esc(p.name) + ' (' + p.count + ' sessions, ' + fmtB(p.totalSize) + ')</option>';
+  });
+  h += '</select>';
+  h += '</div>';
+
+  h += '<div id="projectActionBar" style="display:none;gap:10px;align-items:center;margin-top:12px;padding:12px;background:var(--bg3);border-radius:var(--radius-sm);border:1px solid var(--border)">';
+  h += '<span style="font-weight:600;font-size:13px;color:var(--text2)">Project:</span> ';
+  h += '<span id="selectedProjectLabel" style="font-weight:700;color:var(--accent);font-size:13px;flex:1"></span>';
+  h += '<button class="btn btn-sm btn-primary" onclick="archiveProjectSessions()">Archive All</button> ';
+  h += '<button class="btn btn-sm btn-warn" onclick="deleteProjectSessions()">Delete Sessions</button> ';
+  h += '<button class="btn btn-sm btn-danger" onclick="purgeProject()">Purge Project</button>';
+  h += '</div>';
+  h += '</div>';
+
   h += '<div class="card mt"><table id="sessionTable"></table></div>';
   h += '<div id="sessionDetail"></div>';
   set(el, h); staggerCards(el); renderSessionTable(); refreshTime();
@@ -1767,7 +2171,7 @@ function loadAbout() {
   h += '<div class="about-logo">C</div>';
   h += '<h2>Claude Code Toolkit</h2>';
   h += '<p class="about-desc">MCP server and CLI toolkit for maintaining, optimizing, and troubleshooting Claude Code installations</p>';
-  h += '<div class="about-meta"><span>v1.2.0</span><span>MIT License</span><span>by Asif Kibria</span></div>';
+  h += '<div class="about-meta"><span>v2.0.0</span><span>MIT License</span><span>by Asif Kibria</span></div>';
   h += '</div>';
   h += '<h3 style="font-size:16px;font-weight:700;margin-bottom:14px">Features</h3>';
   h += '<div class="feature-grid">';
@@ -1845,10 +2249,12 @@ async function runAction(label, fn) {
   try { return await fn(); } catch (e) { hideProgress(); toast('Action failed: ' + (e.message || 'unknown'), 'error'); return null; }
 }
 function switchTab(t) {
-  $$('.nav-item').forEach(n => { n.classList.toggle('active', n.dataset.tab === t); });
+  closeMega();
+  highlightActiveGroup(t);
   $$('.section').forEach(s => s.classList.remove('active'));
   $('#sec-' + t).classList.add('active');
   currentTab = t; loadTab(t);
+  window.scrollTo({top:0,behavior:'smooth'});
 }
 
 async function doFixAll() {
@@ -1884,6 +2290,26 @@ async function doRepair(sid) {
     const r = await post('repair', { sessionId: sid });
     if (r.success) { showResult(true, 'Session Repaired', '<span>Lines removed: <strong>' + r.linesRemoved + '</strong></span><span>Lines fixed: <strong>' + r.linesFixed + '</strong></span><span>Backup: ' + esc(r.backupPath?.split('/').pop() || 'created') + '</span>', ['sessions', 'overview'], r.backupPath ? [r.backupPath] : null); }
     else { showResult(false, 'Repair Failed', '<span>' + esc(r.error || 'Unknown error') + '</span>'); }
+  });
+}
+async function doUnstick(sid) {
+  const target = sid ? sid.slice(0, 12) + '...' : 'the most recent session';
+  showModal('Unstick Session', 'This scrubs oversized images/PDFs from ' + esc(target) + ' and clears per-session warning state files. Use this if Claude Code is wedged on \\'PDF too large\\' / \\'Image too large\\' (issue #13518). A backup is created.', 'Unstick', async () => {
+    showProgress('Unsticking session...');
+    const r = await post('unstick', sid ? { sessionId: sid } : {});
+    if (r.success) {
+      const next = r.needsConversationRestart
+        ? '<div style="margin-top:8px;padding:10px;background:var(--yellow-bg);border-radius:var(--radius-sm);font-size:12px;color:var(--yellow)"><strong>Next step:</strong> the file is now clean, but Claude Code keeps the bad state in memory. Run <code>/clear</code> in chat or open a new conversation.</div>'
+        : '<span>Session was already clean.</span>';
+      showResult(true, 'Unstick Complete',
+        '<span>Items scrubbed: <strong>' + (r.oversizedItemsScrubbed || 0) + '</strong></span>' +
+        '<span>Warning state cleared: <strong>' + ((r.warningStateCleared || []).length) + '</strong></span>' +
+        (r.backupPath ? '<span>Backup: ' + esc((r.backupPath + '').split('/').pop() || 'created') + '</span>' : '') +
+        next,
+        ['sessions', 'overview'], r.backupPath ? [r.backupPath] : null);
+    } else {
+      showResult(false, 'Unstick Failed', '<span>' + esc(r.error || 'Unknown error') + '</span>');
+    }
   });
 }
 async function doExtract(sid) {
@@ -2425,6 +2851,347 @@ async function saveSettings() {
 }
 
 
+async function loadUsage() {
+  const d = await api('usage');
+  const el = $('#sec-usage');
+  if (!d) { set(el, emptyState('&#128181;', 'No usage data', 'Could not parse usage records.', 'Retry', 'refreshCurrent()')); return; }
+
+  const fmtUsd = n => '$' + Number(n || 0).toFixed(2);
+  const fmtTok = n => Number(n || 0).toLocaleString();
+  const t = d.total || {};
+  const br = d.burnRate || {};
+
+  let h = '<h2>Usage &amp; Cost</h2>';
+  h += '<div class="card mt" style="border-color:var(--yellow);background:var(--yellow-bg);padding:10px;font-size:12px;color:var(--text2);margin-bottom:14px">';
+  h += '<strong>Upper-bound PAYG estimate.</strong> These numbers do <em>not</em> reflect Pro/Max plan flat rates, enterprise contracts, or free credits. ';
+  h += 'Use <a href="https://console.anthropic.com" target="_blank" style="color:var(--accent)">console.anthropic.com</a> for authoritative billing.';
+  h += '</div>';
+  h += '<div class="action-bar"><div class="sub">Real token counts from ' + (d.filesScanned || 0) + ' JSONL files.</div></div>';
+  h += '<div class="grid">';
+  h += '<div class="card card-glow" style="grid-row:span 2"><div class="stat-icon">&#128176;</div><h3>Lifetime Cost</h3><div class="value c-accent" style="font-size:32px">' + fmtUsd(t.cost) + '</div><div class="sub">' + fmtTok(t.messages) + ' assistant messages</div></div>';
+  h += '<div class="card"><div class="stat-icon">&#128293;</div><h3>Last 24h</h3><div class="value">' + fmtUsd(br.last24h?.cost) + '</div><div class="sub">' + fmtTok(br.last24h?.messages) + ' msg</div></div>';
+  h += '<div class="card"><div class="stat-icon">&#128197;</div><h3>Last 7d</h3><div class="value">' + fmtUsd(br.last7d?.cost) + '</div><div class="sub">' + fmtTok(br.last7d?.messages) + ' msg</div></div>';
+  h += '<div class="card"><div class="stat-icon">&#128200;</div><h3>Last 30d</h3><div class="value">' + fmtUsd(br.last30d?.cost) + '</div><div class="sub">avg ' + fmtUsd(br.avgDaily30d) + '/day</div></div>';
+  h += '<div class="card"><div class="stat-icon">&#128202;</div><h3>Projected Monthly</h3><div class="value c-yellow">' + fmtUsd(br.projectedMonthly) + '</div><div class="sub">based on 30d avg</div></div>';
+  h += '</div>';
+
+  const byModel = Object.entries(d.byModel || {}).sort((a, b) => (b[1].cost || 0) - (a[1].cost || 0));
+  if (byModel.length > 0) {
+    h += '<div class="card mt"><h3>Cost by model</h3><table><tr><th>Model</th><th>Cost</th><th>Input</th><th>Output</th><th>Cache read</th><th>Cache write</th><th>Messages</th></tr>';
+    for (const [model, b] of byModel) {
+      h += '<tr><td class="mono">' + esc(model) + '</td><td>' + fmtUsd(b.cost) + '</td><td>' + fmtTok(b.inputTokens) + '</td><td>' + fmtTok(b.outputTokens) + '</td><td>' + fmtTok(b.cacheReadTokens) + '</td><td>' + fmtTok(b.cacheWriteTokens) + '</td><td>' + fmtTok(b.messages) + '</td></tr>';
+    }
+    h += '</table></div>';
+  }
+
+  const byProject = Object.entries(d.byProject || {}).sort((a, b) => (b[1].cost || 0) - (a[1].cost || 0)).slice(0, 15);
+  if (byProject.length > 0) {
+    h += '<div class="card mt"><h3>Top projects by cost</h3><table><tr><th>Project</th><th>Cost</th><th>Tokens (in/out)</th><th>Messages</th></tr>';
+    for (const [project, b] of byProject) {
+      const display = project.length > 50 ? project.slice(0, 47) + '...' : project;
+      h += '<tr><td class="mono" title="' + esc(project) + '">' + esc(display) + '</td><td>' + fmtUsd(b.cost) + '</td><td>' + fmtTok(b.inputTokens) + ' / ' + fmtTok(b.outputTokens) + '</td><td>' + fmtTok(b.messages) + '</td></tr>';
+    }
+    h += '</table></div>';
+  }
+
+  if (d.bySession && d.bySession.length > 0) {
+    h += '<div class="card mt"><h3>Top sessions by cost</h3><table><tr><th>ID</th><th>Project</th><th>Cost</th><th>Messages</th><th>Last active</th></tr>';
+    for (const s of d.bySession.slice(0, 25)) {
+      const idShort = (s.id || '').slice(0, 12);
+      const projShort = (s.project || '').length > 40 ? s.project.slice(0, 37) + '...' : (s.project || '');
+      h += '<tr><td class="mono">' + esc(idShort) + '</td><td class="mono">' + esc(projShort) + '</td><td>' + fmtUsd(s.cost) + '</td><td>' + fmtTok(s.messages) + '</td><td>' + ago(s.modified) + '</td></tr>';
+    }
+    h += '</table></div>';
+  }
+
+  if (d.unknownModels && d.unknownModels.length > 0) {
+    h += '<div class="card mt" style="border-color:var(--yellow);background:var(--yellow-bg);padding:12px"><strong>Note:</strong> Unknown model(s) priced via tier fallback: ' + d.unknownModels.map(esc).join(', ') + '</div>';
+  }
+
+  set(el, h); staggerCards(el); refreshTime();
+}
+
+async function loadDoctor() {
+  const d = await api('doctor');
+  const el = $('#sec-doctor');
+  if (!d) { set(el, emptyState('&#129658;', 'Doctor unavailable', 'Could not run diagnostics.', 'Retry', 'refreshCurrent()')); return; }
+
+  const findings = d.findings || [];
+  const sev = { critical: 0, warning: 0, info: 0 };
+  const fixable = [];
+  for (const f of findings) {
+    sev[f.severity] = (sev[f.severity] || 0) + 1;
+    if (f.fix) fixable.push(f);
+  }
+
+  let h = '<h2>Doctor</h2>';
+  h += '<div class="action-bar">';
+  h += '<button class="btn btn-primary" onclick="doDoctorRepairAll()">Repair All Safe Findings (' + fixable.length + ')</button>';
+  h += '<button class="btn" onclick="refreshCurrent()">Re-run</button>';
+  h += '</div>';
+  h += '<div class="grid">';
+  h += '<div class="card"><div class="stat-icon">&#9888;</div><h3>Critical</h3><div class="value c-red">' + sev.critical + '</div></div>';
+  h += '<div class="card"><div class="stat-icon">&#128293;</div><h3>Warning</h3><div class="value c-yellow">' + sev.warning + '</div></div>';
+  h += '<div class="card"><div class="stat-icon">&#128712;</div><h3>Info</h3><div class="value c-accent">' + sev.info + '</div></div>';
+  h += '<div class="card"><div class="stat-icon">&#128295;</div><h3>Repairable</h3><div class="value c-green">' + fixable.length + '</div></div>';
+  h += '<div class="card"><div class="stat-icon">&#128172;</div><h3>Sessions</h3><div class="value">' + (d.scanned?.sessions || 0) + '</div></div>';
+  h += '</div>';
+
+  if (findings.length === 0) {
+    h += '<div class="card mt" style="border-color:var(--green);background:var(--green-bg);padding:24px;text-align:center"><h3 style="color:var(--green)">&#10004; All clear</h3><div class="sub">No issues found across ' + (d.scanned?.sessions || 0) + ' session(s).</div></div>';
+  } else {
+    h += '<div class="card mt"><table><tr><th>Severity</th><th>Category</th><th>Project</th><th>Title</th><th>Detail</th><th>Action</th></tr>';
+    for (const f of findings.slice(0, 200)) {
+      const sevBadge = f.severity === 'critical' ? badge('critical', 'red') : f.severity === 'warning' ? badge('warning', 'yellow') : badge('info', 'blue');
+      const fixBtn = f.fix ? '<button class="btn btn-sm btn-success" onclick="doDoctorRepairOne(\\''+esc(f.fix.id)+'\\')">' + esc(f.fix.description) + '</button>' : '<span class="sub">—</span>';
+      const project = f.project ? '<div class="mono" style="font-size:11px;max-width:240px;word-break:break-all" title="' + esc(f.project) + '">' + esc(f.project) + '</div>' : '<span class="sub">—</span>';
+      h += '<tr><td>' + sevBadge + '</td><td class="mono" style="font-size:11px">' + esc(f.category) + '</td><td>' + project + '</td><td>' + esc(f.title) + '</td><td class="sub">' + esc(f.detail) + '</td><td>' + fixBtn + '</td></tr>';
+    }
+    h += '</table></div>';
+    if (findings.length > 200) h += '<div class="sub">... and ' + (findings.length - 200) + ' more</div>';
+  }
+
+  set(el, h); staggerCards(el); refreshTime();
+}
+
+async function doDoctorRepairAll() {
+  if (!confirm('Run ALL safe doctor repairs?\\n\\nThis mutates your session files (with backups). Click OK to proceed.')) return;
+  const allowDeletes = confirm('Also delete orphan dirs and stale warning state files?\\n\\nOK = also delete (these are not backed up).\\nCancel = repair only (no deletes).');
+  showProgress('Running repairs...');
+  const r = await post('doctor-repair', { all: true, allow_deletes: allowDeletes });
+  hideProgress();
+  if (r.success) {
+    toast('Repaired ' + r.succeeded + ' / ' + r.attempted + (r.failed ? ' (' + r.failed + ' failed)' : ''), r.failed > 0 ? 'warning' : 'success');
+    refreshCurrent();
+  } else {
+    toast('Repair failed: ' + esc(r.error || 'unknown'), 'error');
+  }
+}
+
+async function doDoctorRepairOne(id) {
+  // Per-row button infers intent from the action prefix: deletes need explicit opt-in.
+  const isDestructive = id.indexOf('rmdir:') === 0 || id.indexOf('unlink:') === 0 || id.indexOf('delete:') === 0;
+  if (isDestructive && !confirm('This action will delete a file or directory. Continue?')) return;
+  showProgress('Repairing...');
+  const r = await post('doctor-repair', { ids: [id], allow_deletes: isDestructive });
+  hideProgress();
+  if (!r.success) { toast('Repair failed: ' + esc(r.error || (r.errors || ['unknown'])[0]), 'error'); return; }
+  if (r.succeeded > 0) { toast('Done.', 'success'); refreshCurrent(); }
+  else { toast('Repair had no effect: ' + esc((r.errors || ['unknown'])[0]), 'warning'); }
+}
+
+async function loadHooks() {
+  const d = await api('hooks');
+  const el = $('#sec-hooks');
+  if (!d) { set(el, emptyState('&#9881;', 'Hooks unavailable', 'Could not read hook config.', 'Retry', 'refreshCurrent()')); return; }
+
+  const valMap = {};
+  for (const v of (d.validations || [])) valMap[v.id] = v;
+
+  let h = '<h2>Hooks</h2>';
+  h += '<div class="grid">';
+  for (const s of (d.scopes || [])) {
+    const stColor = s.exists ? (s.hookCount > 0 ? 'c-green' : 'c-yellow') : 'c-red';
+    h += '<div class="card"><h3>' + esc(s.scope) + ' scope</h3><div class="value ' + stColor + '">' + s.hookCount + '</div><div class="sub mono" style="font-size:10px;word-break:break-all">' + esc(s.path) + '</div></div>';
+  }
+  h += '<div class="card"><div class="stat-icon">&#128218;</div><h3>Templates</h3><div class="value c-accent">' + (d.templates?.length || 0) + '</div><div class="sub">scaffold-able recipes</div></div>';
+  h += '</div>';
+
+  if ((d.duplicates || []).length > 0) {
+    h += '<div class="card mt" style="border-color:var(--yellow);background:var(--yellow-bg);padding:14px"><strong>Duplicates detected:</strong><ul style="margin-top:6px;font-size:12px">';
+    for (const dup of d.duplicates) h += '<li>' + esc(dup.command.slice(0, 100)) + ' (' + dup.instances.length + ' copies)</li>';
+    h += '</ul></div>';
+  }
+
+  if ((d.hooks || []).length === 0) {
+    h += '<div class="card mt" style="padding:24px;text-align:center"><h3>No hooks configured</h3><div class="sub">Install one of the templates below.</div></div>';
+  } else {
+    h += '<div class="card mt"><h3>Installed hooks</h3><table><tr><th>Status</th><th>Scope</th><th>Event</th><th>Matcher</th><th>Command</th><th>Actions</th></tr>';
+    for (const hk of d.hooks) {
+      const v = valMap[hk.id];
+      const status = v ? (v.ok ? badge('ok', 'green') : badge('warn', 'yellow')) : badge('?', 'blue');
+      const cmdShort = hk.command.length > 80 ? hk.command.slice(0, 77) + '...' : hk.command;
+      const warns = v && v.warnings.length ? '<div class="sub" style="color:var(--yellow);font-size:11px;margin-top:2px">' + v.warnings.map(esc).join(' / ') + '</div>' : '';
+      h += '<tr><td>' + status + '</td><td>' + esc(hk.scope) + '</td><td><strong>' + esc(hk.event) + '</strong></td><td class="mono">' + esc(hk.matcher) + '</td><td class="mono" style="font-size:11px">' + esc(cmdShort) + warns + '</td>';
+      h += '<td><button class="btn btn-sm btn-danger" onclick="doRemoveHook(\\''+esc(hk.id)+'\\')">Remove</button></td></tr>';
+    }
+    h += '</table></div>';
+  }
+
+  if ((d.templates || []).length > 0) {
+    h += '<div class="card mt"><h3>Available templates</h3><table><tr><th>ID</th><th>Event</th><th>Description</th><th>Scope</th><th>Action</th></tr>';
+    for (const t of d.templates) {
+      h += '<tr><td class="mono">' + esc(t.id) + '</td><td><strong>' + esc(t.event) + '</strong> (' + esc(t.matcher) + ')</td><td class="sub">' + esc(t.description) + '</td>';
+      h += '<td><select id="hookScope-' + esc(t.id) + '" style="padding:4px 8px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg);color:var(--text);font-size:12px"><option value="user">user</option><option value="project">project</option><option value="local">local</option></select></td>';
+      h += '<td><button class="btn btn-sm btn-primary" onclick="doScaffoldHook(\\''+esc(t.id)+'\\')">Install</button></td></tr>';
+    }
+    h += '</table></div>';
+  }
+
+  set(el, h); staggerCards(el); refreshTime();
+}
+
+async function doScaffoldHook(id) {
+  const scope = $('#hookScope-' + id)?.value || 'user';
+  showProgress('Installing hook...');
+  const r = await post('scaffold-hook', { template_id: id, scope });
+  hideProgress();
+  if (r.success) { toast('Hook installed in ' + scope + ' scope.', 'success'); refreshCurrent(); }
+  else { toast('Install failed: ' + esc(r.error || 'unknown'), 'error'); }
+}
+
+async function doRemoveHook(id) {
+  if (!confirm('Remove this hook?')) return;
+  showProgress('Removing hook...');
+  const r = await post('remove-hook', { id });
+  hideProgress();
+  if (r.ok) { toast('Removed.', 'success'); refreshCurrent(); }
+  else { toast('Remove failed: ' + esc(r.reason || 'unknown'), 'error'); }
+}
+
+async function loadProfiles() {
+  const d = await api('profiles');
+  const el = $('#sec-profiles');
+  if (!d) { set(el, emptyState('&#128100;', 'Profiles unavailable', 'Could not read profiles.', 'Retry', 'refreshCurrent()')); return; }
+
+  let h = '<h2>Profiles</h2>';
+  h += '<div class="card mt" style="padding:14px"><h3 style="margin-bottom:8px">Save current ~/.claude.json as a new profile</h3>';
+  h += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input type="text" id="newProfileName" placeholder="e.g. work" style="flex:1;min-width:200px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg);color:var(--text);font-size:13px">';
+  h += '<label style="font-size:12px;display:flex;align-items:center;gap:4px"><input type="checkbox" id="newProfileOverwrite"> overwrite if exists</label>';
+  h += '<button class="btn btn-primary" onclick="doSaveProfile()">Save</button></div></div>';
+
+  if (d.active) {
+    h += '<div class="card mt" style="padding:10px;background:var(--green-bg);border-color:var(--green)"><strong>Active:</strong> ' + esc(d.active) + '</div>';
+  }
+
+  if ((d.profiles || []).length === 0) {
+    h += '<div class="card mt" style="padding:24px;text-align:center"><h3>No saved profiles</h3><div class="sub">Save the active config above to start tracking it.</div></div>';
+  } else {
+    h += '<div class="card mt"><table><tr><th>Active</th><th>Name</th><th>Size</th><th>Modified</th><th>Install method</th><th>Startups</th><th>Actions</th></tr>';
+    for (const p of d.profiles) {
+      const activeMark = p.active ? '<span style="color:var(--green);font-size:18px">●</span>' : '';
+      h += '<tr><td>' + activeMark + '</td><td class="mono"><strong>' + esc(p.name) + '</strong></td>';
+      h += '<td>' + (p.size / 1024).toFixed(1) + ' KB</td><td>' + ago(p.modified) + '</td>';
+      h += '<td class="sub">' + esc(p.installMethod || '—') + '</td><td class="sub">' + (p.numStartups || '—') + '</td>';
+      h += '<td>';
+      if (!p.active) h += '<button class="btn btn-sm btn-primary" onclick="doSwitchProfile(\\''+esc(p.name)+'\\')">Switch</button> ';
+      h += '<button class="btn btn-sm btn-danger" onclick="doDeleteProfile(\\''+esc(p.name)+'\\')">Delete</button></td></tr>';
+    }
+    h += '</table></div>';
+  }
+
+  set(el, h); staggerCards(el); refreshTime();
+}
+
+async function doSaveProfile() {
+  const name = ($('#newProfileName')?.value || '').trim();
+  const overwrite = $('#newProfileOverwrite')?.checked === true;
+  if (!name) { toast('Enter a profile name.', 'error'); return; }
+  const r = await post('save-profile', { name, overwrite });
+  if (r.success) { toast('Saved.', 'success'); refreshCurrent(); }
+  else { toast('Save failed: ' + esc(r.error), 'error'); }
+}
+
+async function doSwitchProfile(name) {
+  if (!confirm('Switch to profile "' + name + '"? The current active config will be archived.')) return;
+  const r = await post('switch-profile', { name });
+  if (r.success) { toast('Switched. Restart Claude Code to apply.', 'success'); refreshCurrent(); }
+  else { toast('Switch failed: ' + esc(r.error), 'error'); }
+}
+
+async function doDeleteProfile(name) {
+  if (!confirm('Delete profile "' + name + '"? This cannot be undone.')) return;
+  const r = await post('delete-profile', { name });
+  if (r.success) { toast('Deleted.', 'success'); refreshCurrent(); }
+  else { toast('Delete failed: ' + esc(r.error), 'error'); }
+}
+
+async function loadQueue() {
+  const d = await api('queue');
+  const el = $('#sec-queue');
+  if (!d) { set(el, emptyState('&#128235;', 'Queue unavailable', 'Could not read prompt queue.', 'Retry', 'refreshCurrent()')); return; }
+
+  const queued = d.prompts.filter(p => p.status === 'queued');
+  const sent = d.prompts.filter(p => p.status === 'sent');
+  const status = d.status || { state: 'normal' };
+
+  const statusBg = status.state === 'cap_reached' ? 'var(--red-bg)' : 'var(--green-bg)';
+  const statusColor = status.state === 'cap_reached' ? 'var(--red)' : 'var(--green)';
+  const resetTxt = status.resetTime ? new Date(status.resetTime).toLocaleString() : '';
+
+  let h = '<h2>Prompt Queue</h2>';
+  h += '<div class="card mt" style="border-color:' + statusColor + ';background:' + statusBg + ';padding:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">';
+  h += '<div><div style="font-weight:700;color:' + statusColor + ';font-size:14px">' + (status.state === 'cap_reached' ? '⏸ Cap reached' : '✅ Ready') + '</div>';
+  h += '<div class="sub" style="margin-top:2px;font-size:12px">' + (status.state === 'cap_reached' ? ('Resets at ' + esc(resetTxt)) : 'Claude is available') + '</div></div>';
+  h += '<div style="font-size:12px;color:var(--text2)">Synced from <code>~/.claude/prompt-queue.json</code> — also editable from the VS Code extension.</div>';
+  h += '</div>';
+
+  h += '<div class="card mt" style="padding:14px"><h3 style="margin-bottom:10px">New prompt</h3>';
+  h += '<textarea id="qPromptText" placeholder="What should Claude do next?" rows="3" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg);color:var(--text);font-family:var(--mono);font-size:13px;resize:vertical"></textarea>';
+  h += '<div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap">';
+  h += '<select id="qPromptPriority" style="padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg);color:var(--text);font-size:13px"><option value="normal">🟡 Normal</option><option value="high">🔴 High</option><option value="low">🟢 Low</option></select>';
+  h += '<input type="text" id="qPromptContext" placeholder="Optional context (file path, PR #, etc.)" style="flex:1;min-width:200px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg);color:var(--text);font-size:13px">';
+  h += '<button class="btn btn-primary" onclick="doQueueAdd()">Add to Queue</button>';
+  h += '</div></div>';
+
+  h += '<div class="card mt" style="padding:14px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3 style="margin:0">Queued (' + queued.length + ')</h3>';
+  if (sent.length > 0) h += '<button class="btn btn-sm" onclick="doQueueClearSent()">Clear ' + sent.length + ' sent</button>';
+  h += '</div>';
+
+  if (queued.length === 0) {
+    h += '<div class="empty-state" style="padding:24px"><div class="empty-icon">&#128229;</div><div class="empty-title">No queued prompts</div><div class="empty-sub">Add one above. They\\'ll fire from the VS Code extension when the cap resets.</div></div>';
+  } else {
+    h += '<table><tr><th style="width:80px">Priority</th><th>Prompt</th><th style="width:140px">Added</th><th style="width:160px">Actions</th></tr>';
+    for (const p of queued) {
+      const pri = p.priority === 'high' ? '<span style="color:var(--red);font-weight:700">🔴 HIGH</span>' : p.priority === 'low' ? '<span style="color:var(--text3)">🟢 low</span>' : '<span style="color:var(--accent)">🟡 normal</span>';
+      const preview = p.prompt.length > 120 ? p.prompt.slice(0, 117) + '...' : p.prompt;
+      const ctx = p.context ? '<div class="sub" style="font-size:11px;margin-top:4px">📎 ' + esc(p.context) + '</div>' : '';
+      h += '<tr><td>' + pri + '</td><td>' + esc(preview) + ctx + '</td><td>' + ago(p.createdAt) + '</td>';
+      h += '<td><button class="btn btn-sm btn-success" onclick="doQueueMarkSent(\\''+esc(p.id)+'\\')" title="Mark as sent (run from VS Code or terminal)">✓ Sent</button> ';
+      h += '<button class="btn btn-sm btn-danger" onclick="doQueueRemove(\\''+esc(p.id)+'\\')">Remove</button></td></tr>';
+    }
+    h += '</table>';
+  }
+  h += '</div>';
+
+  if (sent.length > 0) {
+    h += '<div class="card mt" style="padding:14px"><h3 style="margin-bottom:10px">Recently sent (' + sent.length + ')</h3>';
+    h += '<table><tr><th>Prompt</th><th style="width:140px">When</th></tr>';
+    for (const p of sent.slice(0, 10)) {
+      const preview = p.prompt.length > 120 ? p.prompt.slice(0, 117) + '...' : p.prompt;
+      h += '<tr><td class="mono" style="color:var(--text2)">' + esc(preview) + '</td><td>' + ago(p.createdAt) + '</td></tr>';
+    }
+    h += '</table></div>';
+  }
+
+  set(el, h); refreshTime();
+}
+
+async function doQueueAdd() {
+  const text = ($('#qPromptText')?.value || '').trim();
+  if (!text) { toast('Enter a prompt first.', 'error'); return; }
+  const priority = $('#qPromptPriority')?.value || 'normal';
+  const context = ($('#qPromptContext')?.value || '').trim() || undefined;
+  const r = await post('queue-add', { prompt: text, priority, context });
+  if (r.success) { toast('Added to queue.', 'success'); refreshCurrent(); }
+  else { toast('Add failed: ' + esc(r.error || 'unknown'), 'error'); }
+}
+
+async function doQueueRemove(id) {
+  const r = await post('queue-remove', { id });
+  if (r.success) { toast('Removed.', 'success'); refreshCurrent(); }
+}
+
+async function doQueueMarkSent(id) {
+  const r = await post('queue-mark-sent', { id });
+  if (r.success) { toast('Marked as sent.', 'success'); refreshCurrent(); }
+}
+
+async function doQueueClearSent() {
+  const r = await post('queue-clear-sent', {});
+  if (r.success) { toast('Cleared ' + (r.removed || 0) + ' sent prompt(s).', 'success'); refreshCurrent(); }
+}
+
 async function loadSnapshots() {
   showProgress('Loading snapshots...');
   const r = await api('snapshots');
@@ -2531,7 +3298,7 @@ async function doCompareSnapshots(id1, id2) {
   showModal('Snapshot Comparison', html, 'Close', null, true);
 }
 
-const loaders = { overview: loadOverview, search: loadSearchTab, bookmarks: loadBookmarks, storage: loadStorage, sessions: loadSessions, security: loadSecurity, traces: loadTraces, mcp: loadMcp, logs: loadLogs, config: loadConfig, analytics: loadAnalytics, backups: loadBackups, context: loadContext, maintenance: loadMaintenance, snapshots: loadSnapshots, about: loadAbout };
+const loaders = { overview: loadOverview, search: loadSearchTab, bookmarks: loadBookmarks, storage: loadStorage, sessions: loadSessions, security: loadSecurity, traces: loadTraces, mcp: loadMcp, logs: loadLogs, config: loadConfig, analytics: loadAnalytics, backups: loadBackups, context: loadContext, maintenance: loadMaintenance, snapshots: loadSnapshots, queue: loadQueue, usage: loadUsage, doctor: loadDoctor, hooks: loadHooks, profiles: loadProfiles, about: loadAbout };
 loadTab('overview');
 </script>
   </body>
