@@ -12,6 +12,7 @@ import {
   findBackupFiles,
   scanFile,
   fixFile,
+  summarizeIssues,
   getConversationStats,
   restoreFromBackup,
   deleteOldBackups,
@@ -964,6 +965,7 @@ async function cmdFix(file?: string, noBackup = false) {
 
   let totalFixed = 0;
   let filesFixed = 0;
+  const allIssues: { contentType: IssueType; estimatedSize: number }[] = [];
 
   for (const f of files) {
     try {
@@ -971,9 +973,13 @@ async function cmdFix(file?: string, noBackup = false) {
       if (result.fixed) {
         filesFixed++;
         totalFixed += result.issues.length;
+        for (const issue of result.issues) {
+          allIssues.push({ contentType: issue.contentType, estimatedSize: issue.estimatedSize });
+        }
         const relPath = path.relative(PROJECTS_DIR, f);
+        const breakdown = summarizeIssues(result.issues);
         console.log(`\x1b[32m✓ ${relPath}\x1b[0m`);
-        console.log(`  Fixed ${result.issues.length} issue(s)`);
+        console.log(`  Fixed ${result.issues.length} issue(s): ${breakdown.summary}`);
         if (result.backupPath) {
           console.log(`  Backup: ${path.basename(result.backupPath)}`);
         }
@@ -987,7 +993,9 @@ async function cmdFix(file?: string, noBackup = false) {
   if (totalFixed === 0) {
     console.log("\x1b[32m✓ No issues to fix.\x1b[0m");
   } else {
+    const totals = summarizeIssues(allIssues);
     console.log(`\x1b[32m✓ Fixed ${totalFixed} issue(s) in ${filesFixed} file(s).\x1b[0m`);
+    console.log(`  Total: ${totals.summary}`);
     console.log("Restart Claude Code to apply changes.");
   }
 }
@@ -1661,6 +1669,19 @@ async function cmdUnstick(sessionId: string | undefined, noBackup: boolean) {
   });
 
   console.log(`  Oversized items scrubbed: ${result.oversizedItemsScrubbed}`);
+  if (result.oversizedItemsScrubbed > 0) {
+    const breakdown = Object.entries(result.scrubbedByType)
+      .sort((a, b) => b[1] - a[1])
+      .map(([t, n]) => `${t}: ${n}`)
+      .join(", ");
+    const bytes =
+      result.bytesFreed >= 1024 * 1024
+        ? `${(result.bytesFreed / (1024 * 1024)).toFixed(1)} MB`
+        : result.bytesFreed >= 1024
+          ? `${(result.bytesFreed / 1024).toFixed(1)} KB`
+          : `${result.bytesFreed} B`;
+    console.log(`    by type: ${breakdown}  (${bytes} freed)`);
+  }
   console.log(`  Warning state files cleared: ${result.warningStateCleared.length}`);
   if (result.backupPath) console.log(`  Backup: ${result.backupPath}`);
 

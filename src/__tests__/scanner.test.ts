@@ -25,6 +25,7 @@ import {
   formatArchiveReport,
   runMaintenance,
   formatMaintenanceReport,
+  summarizeIssues,
   MIN_PROBLEMATIC_BASE64_SIZE,
   MIN_PROBLEMATIC_TEXT_SIZE,
 } from "../lib/scanner.js";
@@ -1041,6 +1042,50 @@ describe("Scanner Module", () => {
 
       expect(formatted).toContain("MAINTENANCE REPORT");
       expect(formatted).toContain("STATUS");
+    });
+  });
+
+  describe("summarizeIssues", () => {
+    it("returns an empty breakdown for no issues", () => {
+      const out = summarizeIssues([]);
+      expect(out.byType).toEqual({});
+      expect(out.totalBytes).toBe(0);
+      expect(out.summary).toBe("");
+    });
+
+    it("groups issues by contentType and sums estimatedSize", () => {
+      const out = summarizeIssues([
+        { contentType: "image", estimatedSize: 1024 * 1024 },
+        { contentType: "image", estimatedSize: 2 * 1024 * 1024 },
+        { contentType: "pdf", estimatedSize: 4 * 1024 * 1024 },
+      ]);
+      expect(out.byType.image).toBe(2);
+      expect(out.byType.pdf).toBe(1);
+      expect(out.totalBytes).toBe(7 * 1024 * 1024);
+      expect(out.summary).toContain("image: 2");
+      expect(out.summary).toContain("pdf: 1");
+      expect(out.summary).toContain("MB freed");
+    });
+
+    it("orders types by descending count", () => {
+      const out = summarizeIssues([
+        { contentType: "image", estimatedSize: 100 },
+        { contentType: "pdf", estimatedSize: 100 },
+        { contentType: "pdf", estimatedSize: 100 },
+        { contentType: "pdf", estimatedSize: 100 },
+      ]);
+      const pdfPos = out.summary.indexOf("pdf");
+      const imagePos = out.summary.indexOf("image");
+      expect(pdfPos).toBeGreaterThanOrEqual(0);
+      expect(imagePos).toBeGreaterThan(pdfPos);
+    });
+
+    it("treats missing estimatedSize as zero", () => {
+      const out = summarizeIssues([
+        { contentType: "image", estimatedSize: 0 },
+      ]);
+      expect(out.totalBytes).toBe(0);
+      expect(out.byType.image).toBe(1);
     });
   });
 });

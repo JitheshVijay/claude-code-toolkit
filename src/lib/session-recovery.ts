@@ -488,22 +488,34 @@ export interface UnstickResult {
   sessionId: string;
   filePath: string;
   oversizedItemsScrubbed: number;
+  scrubbedByType: Record<string, number>;
+  bytesFreed: number;
   warningStateCleared: string[];
   backupPath?: string;
   needsConversationRestart: boolean;
 }
 
+type UnstickFixIssue = { line: number; contentType?: string; estimatedSize?: number };
+
 export function unstickSession(
   sessionPath: string,
   sessionId: string,
-  options?: { noBackup?: boolean; fixFile?: (p: string, backup: boolean) => { fixed: boolean; issues?: { line: number }[]; backupPath?: string } }
+  options?: { noBackup?: boolean; fixFile?: (p: string, backup: boolean) => { fixed: boolean; issues?: UnstickFixIssue[]; backupPath?: string } }
 ): UnstickResult {
   if (!options?.fixFile) {
     throw new Error("unstickSession requires a fixFile implementation (provide options.fixFile)");
   }
 
   const fixResult = options.fixFile(sessionPath, options.noBackup !== true);
-  const itemsRemoved = Array.isArray(fixResult.issues) ? fixResult.issues.length : 0;
+  const issues: UnstickFixIssue[] = Array.isArray(fixResult.issues) ? fixResult.issues : [];
+  const itemsRemoved = issues.length;
+  const scrubbedByType: Record<string, number> = {};
+  let bytesFreed = 0;
+  for (const issue of issues) {
+    const type = issue.contentType ?? "unknown";
+    scrubbedByType[type] = (scrubbedByType[type] ?? 0) + 1;
+    bytesFreed += issue.estimatedSize ?? 0;
+  }
 
   // Per-session warning files cause Claude Code to keep replaying the same error.
   // Issue #13518 surfaces because this state isn't cleared when the JSONL is repaired.
@@ -527,6 +539,8 @@ export function unstickSession(
     sessionId,
     filePath: sessionPath,
     oversizedItemsScrubbed: itemsRemoved,
+    scrubbedByType,
+    bytesFreed,
     warningStateCleared,
     backupPath: fixResult.backupPath,
     needsConversationRestart: fixResult.fixed || warningStateCleared.length > 0,

@@ -11,6 +11,7 @@ import {
   formatSessionDiagnosticReport,
   formatSessionPreview,
   shortProjectName,
+  unstickSession,
   type SessionInfo,
   type SessionExtract,
 } from "../lib/session-recovery.js";
@@ -453,6 +454,35 @@ describe("Session Recovery Module", () => {
       const out = formatSessionPreview(session, extract);
       expect(out).toContain("No user messages");
       expect(out).toContain(`claude --resume ${session.id}`);
+    });
+  });
+
+  describe("unstickSession breakdown", () => {
+    it("aggregates scrubbed items by contentType and sums bytesFreed", () => {
+      const result = unstickSession("/tmp/fake.jsonl", "11111111-1111-1111-1111-111111111111", {
+        fixFile: () => ({
+          fixed: true,
+          issues: [
+            { line: 1, contentType: "image", estimatedSize: 1024 * 1024 },
+            { line: 2, contentType: "image", estimatedSize: 2 * 1024 * 1024 },
+            { line: 3, contentType: "pdf", estimatedSize: 4 * 1024 * 1024 },
+          ],
+        }),
+      });
+
+      expect(result.oversizedItemsScrubbed).toBe(3);
+      expect(result.scrubbedByType).toEqual({ image: 2, pdf: 1 });
+      expect(result.bytesFreed).toBe(7 * 1024 * 1024);
+    });
+
+    it("handles a clean fix result without crashing", () => {
+      const result = unstickSession("/tmp/fake.jsonl", "22222222-2222-2222-2222-222222222222", {
+        fixFile: () => ({ fixed: false }),
+      });
+
+      expect(result.oversizedItemsScrubbed).toBe(0);
+      expect(result.scrubbedByType).toEqual({});
+      expect(result.bytesFreed).toBe(0);
     });
   });
 

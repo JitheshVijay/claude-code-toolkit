@@ -339,6 +339,26 @@ export function scanFile(filePath: string, options?: ScannerOptions): ScanResult
   };
 }
 
+export interface IssueBreakdown {
+  byType: Partial<Record<IssueType, number>>;
+  totalBytes: number;
+  summary: string;
+}
+
+export function summarizeIssues(issues: Pick<ContentIssue, "contentType" | "estimatedSize">[]): IssueBreakdown {
+  const byType: Partial<Record<IssueType, number>> = {};
+  let totalBytes = 0;
+  for (const issue of issues) {
+    byType[issue.contentType] = (byType[issue.contentType] ?? 0) + 1;
+    totalBytes += issue.estimatedSize ?? 0;
+  }
+  const parts = Object.entries(byType)
+    .sort((a, b) => (b[1] as number) - (a[1] as number))
+    .map(([t, n]) => `${t}: ${n}`);
+  const summary = parts.length === 0 ? "" : `${parts.join(", ")}  (${formatBytesForAnalytics(totalBytes)} freed)`;
+  return { byType, totalBytes, summary };
+}
+
 export function fixFile(filePath: string, createBackup = true): FixResult {
   const scanResult = scanFile(filePath);
 
