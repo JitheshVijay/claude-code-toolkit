@@ -296,7 +296,7 @@ For more info: https://github.com/asifkibria/claude-code-toolkit
 `);
 }
 
-function parseArgs(args: string[]): {
+export function parseArgs(args: string[]): {
   command: string;
   subcommand?: string;
   file?: string;
@@ -633,7 +633,7 @@ function parseArgs(args: string[]): {
       continue;
     }
 
-    if (!arg.startsWith("-") && (result.command === "restore" || result.command === "recover" || result.command === "audit" || result.command === "export-html")) {
+    if (!arg.startsWith("-") && (result.command === "restore" || result.command === "recover" || result.command === "audit" || result.command === "export-html" || result.command === "unstick")) {
       result.file = arg;
       continue;
     }
@@ -2331,7 +2331,14 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error("Error:", err.message);
-  process.exit(1);
-});
+// Only run main() when invoked as a script, not when imported (e.g. by tests).
+const isEntrypoint =
+  typeof process !== "undefined" &&
+  process.argv[1] &&
+  import.meta.url === `file://${path.resolve(process.argv[1])}`;
+if (isEntrypoint) {
+  main().catch((err) => {
+    console.error("Error:", err.message);
+    process.exit(1);
+  });
+}
