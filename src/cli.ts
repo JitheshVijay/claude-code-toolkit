@@ -51,6 +51,7 @@ import {
   repairSession,
   extractSessionContent,
   formatSessionReport,
+  formatSessionPreview,
   formatSessionDiagnosticReport,
   unstickSession,
 } from "./lib/session-recovery.js";
@@ -205,6 +206,7 @@ COMMANDS:
   mcp-validate        Validate MCP server configurations
   mcp-perf            Track MCP server performance and usage
   sessions            List all sessions with health status
+  preview <id>        Peek at a session: first/last user message, files, commands
   diff <id1> <id2>    Compare two sessions
   git                 Link sessions to git branches/commits
   recover <id>        Diagnose/repair/extract from a session
@@ -633,7 +635,7 @@ export function parseArgs(args: string[]): {
       continue;
     }
 
-    if (!arg.startsWith("-") && (result.command === "restore" || result.command === "recover" || result.command === "audit" || result.command === "export-html" || result.command === "unstick")) {
+    if (!arg.startsWith("-") && (result.command === "restore" || result.command === "recover" || result.command === "audit" || result.command === "export-html" || result.command === "unstick" || result.command === "preview")) {
       result.file = arg;
       continue;
     }
@@ -1325,6 +1327,24 @@ async function cmdSessions(project?: string) {
     return;
   }
   console.log(formatSessionReport(sessions));
+}
+
+async function cmdPreview(sessionId?: string) {
+  if (!sessionId) {
+    console.error("Usage: cct preview <session-id>");
+    process.exit(1);
+  }
+
+  const sessions = listSessions();
+  const session = sessions.find(s => s.id === sessionId || s.id.startsWith(sessionId));
+
+  if (!session) {
+    console.error(`Session not found: ${sessionId}`);
+    process.exit(1);
+  }
+
+  const extract = extractSessionContent(session.filePath);
+  console.log(formatSessionPreview(session, extract));
 }
 
 async function cmdRecover(sessionId?: string, extract?: boolean, repair?: boolean) {
@@ -2206,6 +2226,9 @@ async function main() {
       break;
     case "unstick":
       await cmdUnstick(args.file, args.noBackup);
+      break;
+    case "preview":
+      await cmdPreview(args.file);
       break;
     case "install-hook":
       await cmdInstallHook(args.uninstall);

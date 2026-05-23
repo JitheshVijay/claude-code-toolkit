@@ -9,8 +9,10 @@ import {
   extractSessionContent,
   formatSessionReport,
   formatSessionDiagnosticReport,
+  formatSessionPreview,
   shortProjectName,
   type SessionInfo,
+  type SessionExtract,
 } from "../lib/session-recovery.js";
 
 const TEST_DIR = path.join(os.tmpdir(), "cct-session-recovery-test");
@@ -341,6 +343,116 @@ describe("Session Recovery Module", () => {
       const report = formatSessionReport(sessions);
       expect(report).toContain("Project");
       expect(report).toContain("flo101");
+    });
+  });
+
+  describe("formatSessionPreview", () => {
+    const session: SessionInfo = {
+      id: "402d7059-aaaa-bbbb-cccc-dddddddddddd",
+      project: "-Users-jithe-flo101",
+      projectPath: "/Users/jithe/flo101",
+      filePath: "/tmp/402d7059.jsonl",
+      messageCount: 37690,
+      created: new Date("2026-05-22T03:39:12Z"),
+      modified: new Date("2026-05-23T15:07:38Z"),
+      sizeBytes: 196_000_000,
+      status: "healthy",
+      subagentCount: 0,
+    };
+
+    it("includes the short id, project, size, and message count in the header", () => {
+      const extract: SessionExtract = {
+        sessionId: session.id,
+        userMessages: ["Build a youtube summary maker"],
+        assistantMessages: [],
+        fileEdits: [],
+        commandsRun: [],
+        exportedAt: new Date(),
+      };
+      const out = formatSessionPreview(session, extract);
+      expect(out).toContain("402d7059");
+      expect(out).toContain("flo101");
+      expect(out).toContain("37690 msgs");
+      expect(out).toContain("Build a youtube summary maker");
+      expect(out).toContain(`claude --resume ${session.id}`);
+    });
+
+    it("shows both first and last user messages when there are at least two", () => {
+      const extract: SessionExtract = {
+        sessionId: session.id,
+        userMessages: ["first prompt", "middle prompt", "last prompt"],
+        assistantMessages: [],
+        fileEdits: [],
+        commandsRun: [],
+        exportedAt: new Date(),
+      };
+      const out = formatSessionPreview(session, extract);
+      expect(out).toContain("first prompt");
+      expect(out).toContain("last prompt");
+      expect(out).not.toContain("middle prompt");
+    });
+
+    it("truncates long user messages and collapses whitespace", () => {
+      const longText = "a".repeat(500);
+      const extract: SessionExtract = {
+        sessionId: session.id,
+        userMessages: [longText],
+        assistantMessages: [],
+        fileEdits: [],
+        commandsRun: [],
+        exportedAt: new Date(),
+      };
+      const out = formatSessionPreview(session, extract);
+      expect(out).toContain("…");
+      expect(out).not.toContain(longText);
+    });
+
+    it("dedupes repeated file paths and shows the count", () => {
+      const extract: SessionExtract = {
+        sessionId: session.id,
+        userMessages: ["q"],
+        assistantMessages: [],
+        fileEdits: [
+          { path: "/Users/jithe/flo101/a.ts", content: "" },
+          { path: "/Users/jithe/flo101/a.ts", content: "" },
+          { path: "/Users/jithe/flo101/b.ts", content: "" },
+        ],
+        commandsRun: [],
+        exportedAt: new Date(),
+      };
+      const out = formatSessionPreview(session, extract);
+      expect(out).toContain("Files touched (2)");
+      expect(out).toContain("a.ts");
+      expect(out).toContain("b.ts");
+    });
+
+    it("shows a 'more' count when files exceed the display cap", () => {
+      const fileEdits = Array.from({ length: 9 }, (_, i) => ({ path: `/f${i}.ts`, content: "" }));
+      const extract: SessionExtract = {
+        sessionId: session.id,
+        userMessages: ["q"],
+        assistantMessages: [],
+        fileEdits,
+        commandsRun: [],
+        exportedAt: new Date(),
+      };
+      const out = formatSessionPreview(session, extract);
+      expect(out).toContain("Files touched (9)");
+      expect(out).toContain("4 more");
+    });
+
+    it("handles an empty session without crashing", () => {
+      const extract: SessionExtract = {
+        sessionId: session.id,
+        userMessages: [],
+        assistantMessages: [],
+        fileEdits: [],
+        commandsRun: [],
+        exportedAt: new Date(),
+      };
+      const out = formatSessionPreview(session, extract);
+      expect(out).toContain("No user messages");
+      expect(out).toContain(`claude --resume ${session.id}`);
     });
   });
 

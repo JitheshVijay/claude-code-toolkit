@@ -576,6 +576,69 @@ export function formatSessionReport(sessions: SessionInfo[]): string {
   return output;
 }
 
+function truncateInline(text: string, max = 200): string {
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  if (collapsed.length <= max) return collapsed;
+  return collapsed.slice(0, max - 1).trimEnd() + "…";
+}
+
+function uniquePreserveOrder(values: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const v of values) {
+    if (seen.has(v)) continue;
+    seen.add(v);
+    out.push(v);
+  }
+  return out;
+}
+
+export function formatSessionPreview(session: SessionInfo, extract: SessionExtract): string {
+  const shortId = session.id.slice(0, 8);
+  const project = shortProjectName(session);
+  const size = formatBytes(session.sizeBytes);
+  const lines: string[] = [];
+
+  lines.push(`Session ${shortId}  ·  ${project}  ·  ${size}  ·  ${session.messageCount} msgs`);
+  lines.push(`Path:     ${session.filePath}`);
+  lines.push(`Created:  ${formatDate(session.created)}`);
+  lines.push(`Modified: ${formatDate(session.modified)}`);
+  lines.push("");
+
+  if (extract.userMessages.length > 0) {
+    lines.push("First user message:");
+    lines.push(`  > ${truncateInline(extract.userMessages[0])}`);
+    lines.push("");
+
+    if (extract.userMessages.length > 1) {
+      lines.push("Last user message:");
+      lines.push(`  > ${truncateInline(extract.userMessages[extract.userMessages.length - 1])}`);
+      lines.push("");
+    }
+  } else {
+    lines.push("No user messages found in this session.\n");
+  }
+
+  const uniqueFiles = uniquePreserveOrder(extract.fileEdits.map(e => e.path));
+  if (uniqueFiles.length > 0) {
+    lines.push(`Files touched (${uniqueFiles.length}):`);
+    for (const f of uniqueFiles.slice(0, 5)) lines.push(`  - ${f}`);
+    if (uniqueFiles.length > 5) lines.push(`  ... ${uniqueFiles.length - 5} more`);
+    lines.push("");
+  }
+
+  if (extract.commandsRun.length > 0) {
+    lines.push(`Commands run (${extract.commandsRun.length}):`);
+    for (const c of extract.commandsRun.slice(0, 5)) lines.push(`  - ${truncateInline(c, 100)}`);
+    if (extract.commandsRun.length > 5) lines.push(`  ... ${extract.commandsRun.length - 5} more`);
+    lines.push("");
+  }
+
+  lines.push(`To resume: claude --resume ${session.id}`);
+
+  return lines.join("\n");
+}
+
 export function formatSessionDiagnosticReport(diagnosis: SessionDiagnosis): string {
   let output = "";
   output += `Session Diagnosis: ${diagnosis.sessionId}\n`;

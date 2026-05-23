@@ -26,6 +26,12 @@ describe("parseArgs positional handling", () => {
     expect(args.noBackup).toBe(true);
   });
 
+  it("preview accepts a positional session id", () => {
+    const args = parseArgs(["preview", "402d7059"]);
+    expect(args.command).toBe("preview");
+    expect(args.file).toBe("402d7059");
+  });
+
   it("existing positional consumers still work (restore)", () => {
     const args = parseArgs(["restore", "/tmp/foo.jsonl.backup.2026"]);
     expect(args.command).toBe("restore");
