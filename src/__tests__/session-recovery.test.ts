@@ -9,6 +9,7 @@ import {
   extractSessionContent,
   formatSessionReport,
   formatSessionDiagnosticReport,
+  shortProjectName,
   type SessionInfo,
 } from "../lib/session-recovery.js";
 
@@ -321,6 +322,39 @@ describe("Session Recovery Module", () => {
       const report = formatSessionReport(sessions);
       expect(report).toContain("SESSION OVERVIEW");
       expect(report).toContain("Healthy: 1");
+    });
+
+    it("includes a project column with the basename", () => {
+      const sessions: SessionInfo[] = [{
+        id: "402d7059-aaaa-bbbb-cccc-dddddddddddd",
+        project: "-Users-jithe-flo101",
+        projectPath: "/Users/jithe/flo101",
+        filePath: "/tmp/test.jsonl",
+        messageCount: 10,
+        created: new Date(),
+        modified: new Date(),
+        sizeBytes: 1024,
+        status: "healthy",
+        subagentCount: 0,
+      }];
+
+      const report = formatSessionReport(sessions);
+      expect(report).toContain("Project");
+      expect(report).toContain("flo101");
+    });
+  });
+
+  describe("shortProjectName", () => {
+    it("returns the basename of projectPath when available", () => {
+      expect(shortProjectName({ project: "-Users-jithe-flo101", projectPath: "/Users/jithe/flo101" })).toBe("flo101");
+    });
+
+    it("decodes the project dir name when projectPath is empty", () => {
+      expect(shortProjectName({ project: "-Users-jithe-flo101", projectPath: "" })).toBe("flo101");
+    });
+
+    it("falls back to the raw project when decoding yields nothing useful", () => {
+      expect(shortProjectName({ project: "weird-name", projectPath: "" })).toBe("name");
     });
   });
 

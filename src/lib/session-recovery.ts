@@ -533,6 +533,13 @@ export function unstickSession(
   };
 }
 
+export function shortProjectName(session: Pick<SessionInfo, "project" | "projectPath">): string {
+  if (session.projectPath) return path.basename(session.projectPath);
+  // Project dir names are encoded as "-Users-jithe-flo101"; decode then basename.
+  const decoded = session.project.replace(/^-/, "/").replace(/-/g, "/");
+  return path.basename(decoded) || session.project;
+}
+
 export function formatSessionReport(sessions: SessionInfo[]): string {
   let output = "";
   output += "╔══════════════════════════════════════════════╗\n";
@@ -547,16 +554,19 @@ export function formatSessionReport(sessions: SessionInfo[]): string {
 
   output += `Healthy: ${healthy}  Corrupted: ${corrupted}  Empty: ${empty}  Orphaned: ${orphaned}\n\n`;
 
-  output += "ID (short)    Status      Size       Messages   Modified\n";
-  output += "──────────────────────────────────────────────────────────\n";
+  const PROJECT_WIDTH = 14;
+  output += "ID (short)   Project        Status      Size       Messages   Modified\n";
+  output += "──────────────────────────────────────────────────────────────────────────\n";
 
   for (const session of sessions.slice(0, 20)) {
     const shortId = session.id.slice(0, 8) + "...";
+    const project = shortProjectName(session);
+    const projectCol = (project.length > PROJECT_WIDTH ? project.slice(0, PROJECT_WIDTH - 1) + "…" : project).padEnd(PROJECT_WIDTH);
     const status = session.status.padEnd(10);
     const size = formatBytes(session.sizeBytes).padStart(10);
     const msgs = String(session.messageCount).padStart(8);
     const mod = formatDate(session.modified);
-    output += `${shortId}   ${status} ${size} ${msgs}   ${mod}\n`;
+    output += `${shortId}  ${projectCol} ${status} ${size} ${msgs}   ${mod}\n`;
   }
 
   if (sessions.length > 20) {
